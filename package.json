@@ -1,0 +1,10 @@
+{
+  "name": "formia",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "FORMIA \u00b7 Atelier 2D (servidor en Netlify)",
+  "scripts": {
+    "build": "echo FORMIA listo"
+  }
+}
