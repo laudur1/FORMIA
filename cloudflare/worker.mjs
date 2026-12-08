@@ -7,6 +7,32 @@ const allowedGet=new Set(['config','diagnostic','verify','status','account','ate
 const json=(body,status=200)=>Response.json(body,{status,headers:{'cache-control':'no-store','x-content-type-options':'nosniff'}});
 const error=(status,message,extra={})=>json({error:message,...extra},status);
 const stateStub=env=>env.LDV_STATE.get(env.LDV_STATE.idFromName('formldv-production-v1'));
+// Report only safe diagnostic categories; never log addresses, credentials,
+// email contents, verification links or raw provider responses.
+function mailProblem(status,detail=''){
+ if(status===401)return 'RESEND_AUTH: clave API inválida o no reconocida.';
+ if(status===403){
+  if(/testing email|own email|own address|test email/i.test(detail))return 'RESEND_TEST_RECIPIENT: el remitente de prueba solo permite destinatarios autorizados.';
+  if(/domain|verified|verification/i.test(detail))return 'RESEND_DOMAIN: el dominio remitente no está verificado o autorizado.';
+  return 'RESEND_PERMISSION: acceso denegado por Resend; revisa permisos y remitente.';
+ }
+ if(status===400||status===422)return 'RESEND_VALIDATION: Resend rechazó el formato del correo o remitente.';
+ if(status===429)return 'RESEND_LIMIT: se alcanzó un límite de envío de Resend.';
+ if(status>=500)return 'RESEND_SERVICE: el proveedor de correo no está disponible.';
+ return 'RESEND_HTTP_'+status+': el proveedor rechazó la solicitud.';
+}
+async function deliverMail(env,to,subject,text){
+ const key=String(env.LDV_RESEND_KEY||'').trim(),from=String(env.LDV_MAIL_FROM||'').trim();
+ if(!key.startsWith('re_'))return 'RESEND_KEY_FORMAT: la clave configurada no comienza por re_.';
+ if(!from)return 'RESEND_FROM_MISSING: falta el remitente autorizado.';
+ try{
+  const r=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},signal:AbortSignal.timeout(8000),body:JSON.stringify({from,to:[to],subject,text})});
+  if(r.ok)return null;
+  let detail='';try{const payload=await r.json();if(typeof payload.message==='string')detail=payload.message.slice(0,2000)}catch{}
+  return mailProblem(r.status,detail);
+ }catch(e){return e?.name==='TimeoutError'||e?.name==='AbortError'?'RESEND_TIMEOUT: se agotó el tiempo de conexión con Resend.':'RESEND_NETWORK: Cloudflare no logró completar la conexión con Resend.'}
+}
+
 export default {
  async fetch(req,env){
   const url=new URL(req.url);
@@ -35,8 +61,8 @@ export class LdvState {
   // A missing mail service must not claim the owner setup request has been delivered.
   if(['owner_request','recover','email_test'].includes(a)&&!(E.LDV_RESEND_KEY&&E.LDV_MAIL_FROM))return error(503,'Falta configurar el servicio de correo.');
   const d=this.load(),mail=[];let r=await this.api.route(d,a,b,req,url,req.headers.get('cf-connecting-ip')||'unknown',mail);this.save(d);
-  let failed=false;for(const args of mail){try{await this.api.send(...args)}catch{failed=true;console.error('LDV: fallo de envío de correo')}}
-  if(failed&&['owner_request','recover','email_test'].includes(a))return error(503,'No se pudo enviar el correo. Comprueba Resend y reintenta.');
+  let failed=false,mailDiagnostic='';for(const args of mail){const problem=await deliverMail(E,...args);if(problem){failed=true;mailDiagnostic=problem;console.error('LDV correo: '+problem)}}
+  if(failed&&['owner_request','recover','email_test'].includes(a))return error(503,a==='owner_request'?'No se pudo enviar el correo. '+mailDiagnostic:'No se pudo enviar el correo. Comprueba Resend y reintenta.');
   if(failed&&r.headers.get('content-type')==='application/json')return json({...await r.json(),emailWarning:true},r.status);
   return r;
  }
