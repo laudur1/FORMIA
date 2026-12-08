@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>FORM LDV | Instalación administrativa</title>
+<style>body{margin:0;background:#e5e9dd;color:#42563e;font:16px 'Segoe UI',sans-serif}main{max-width:480px;margin:40px auto;padding:25px;background:#faf7ef;border:1px solid #bac5b1;border-radius:9px}h1,h2{font-family:Georgia,serif;font-weight:400}h1{letter-spacing:6px}label{display:block;margin:15px 0 5px}input{box-sizing:border-box;width:100%;padding:10px;border:1px solid #bac5b1;border-radius:5px;font:inherit}button{margin-top:20px;background:#657e58;color:white;border:0;padding:13px;border-radius:5px;font:inherit;cursor:pointer}button:disabled{opacity:.5}a{color:#42563e}#status{min-height:24px;white-space:pre-wrap}</style></head>
+<body><main><h1>FORM LDV</h1><h2>Configurar administradora</h2><p>Instalación única. Introduce el correo reservado y la clave privada configurada en Cloudflare. No se requiere correo de confirmación ni pago.</p>
+<form id="setup" autocomplete="off">
+<label for="email">Correo reservado</label><input id="email" name="email" type="email" required maxlength="254">
+<label for="installationKey">Clave privada de instalación</label><input id="installationKey" name="installationKey" type="password" required minlength="32" maxlength="256">
+<label for="password">Contraseña (mínimo 12 caracteres)</label><input id="password" name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="256">
+<label for="confirmPassword">Confirmar contraseña</label><input id="confirmPassword" name="confirmPassword" type="password" autocomplete="new-password" required minlength="12" maxlength="256">
+<label for="code">Código de seguridad (seis dígitos)</label><input id="code" name="code" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required>
+<label for="confirmCode">Confirmar código</label><input id="confirmCode" name="confirmCode" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required>
+<button type="submit">Registrar administradora</button></form><p id="status" role="status"></p><a href="/">Volver a iniciar sesión</a></main>
+<script>
+const form=document.getElementById('setup'),status=document.getElementById('status'),button=form.querySelector('button');
+form.addEventListener('submit',async event=>{event.preventDefault();button.disabled=true;status.textContent='Procesando…';try{const values=Object.fromEntries(new FormData(form));if(values.password!==values.confirmPassword||values.code!==values.confirmCode){status.textContent='Las confirmaciones no coinciden.';return}const r=await fetch('/api?action=owner_setup_private',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(values),cache:'no-store'});const result=await r.json();if(!r.ok)throw Error(result.error||'No se pudo configurar la cuenta.');form.reset();form.hidden=true;status.textContent='Cuenta administrativa configurada. Vuelve a iniciar sesión con tu contraseña y código.'}catch(e){status.textContent=e.message}finally{button.disabled=false}});
+(async()=>{try{const r=await fetch('/api?action=config',{cache:'no-store'}),c=await r.json();if(r.ok&&!c.ownerSetupRequired){form.hidden=true;status.textContent='La administradora ya está registrada. Inicia sesión con tus credenciales existentes.'}}catch{}})();
+</script></body></html>
