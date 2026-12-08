@@ -1,0 +1,42 @@
+import { makeApi } from './api.mjs';
+import { eligible, message } from './reminders.mjs';
+import atelier from './atelier.mjs';
+import { createHash } from 'node:crypto';
+const allowedGet=new Set(['config','diagnostic','verify','status','account','atelier','projects','project','backup_get','admin','retract_status']);
+const json=(body,status=200)=>Response.json(body,{status,headers:{'cache-control':'no-store','x-content-type-options':'nosniff'}});
+const error=(status,message,extra={})=>json({error:message,...extra},status);
+const stateStub=env=>env.LDV_STATE.get(env.LDV_STATE.idFromName('formldv-production-v1'));
+export default {
+ async fetch(req,env){
+  const url=new URL(req.url);
+  if(['/api','/.netlify/functions/api'].includes(url.pathname)){
+   try{return await stateStub(env).fetch(req)}catch(e){console.error('LDV Worker API failure',e.name);return error(503,'Servidor temporalmente no disponible. Consulta los registros de Cloudflare.');}
+  }
+  // Only public assets are accessible; the editor is served through the authenticated API.
+  const response=await env.ASSETS.fetch(req);return response;
+ },
+ async scheduled(event,env,ctx){ctx.waitUntil(stateStub(env).fetch('https://internal.invalid/__scheduled').then(async r=>{if(!r.ok)throw Error('Recordatorios pendientes: '+r.status);}).catch(e=>console.error(e.message)));}
+};
+export class LdvState {
+ constructor(ctx,env){this.ctx=ctx;this.env=env;this.api=makeApi(env,atelier);this.tail=Promise.resolve();ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS state_chunks (idx INTEGER PRIMARY KEY, data TEXT NOT NULL)');}
+ // Serialize all requests, including cron, across awaits. Durable Object is the single writer.
+ fetch(req){const p=this.tail.then(()=>this.handle(req));this.tail=p.catch(()=>{});return p.catch(e=>{console.error('LDV state failure',e.name);return error(503,'Servicio temporalmente no disponible.');});}
+ load(){const rows=this.ctx.storage.sql.exec('SELECT data FROM state_chunks ORDER BY idx').toArray();return rows.length?JSON.parse(rows.map(r=>r.data).join('')):this.api.initial();}
+ save(d){const value=JSON.stringify(d);const parts=[];for(let i=0;i<value.length;){let end=Math.min(value.length,i+32768);if(end<value.length&&/[\uD800-\uDBFF]/.test(value[end-1]))end--;parts.push(value.slice(i,end));i=end;}this.ctx.storage.transactionSync(()=>{const sql=this.ctx.storage.sql;const old=sql.exec('SELECT idx,data FROM state_chunks ORDER BY idx').toArray();for(let i=0;i<parts.length;i++)if(old[i]?.data!==parts[i])sql.exec('INSERT INTO state_chunks(idx,data) VALUES(?,?) ON CONFLICT(idx) DO UPDATE SET data=excluded.data',i,parts[i]);if(old.length>parts.length)sql.exec('DELETE FROM state_chunks WHERE idx>=?',parts.length);});}
+ async handle(req){const url=new URL(req.url),a=url.searchParams.get('action')||'config',E=this.env;
+  if(url.hostname==='internal.invalid'&&url.pathname==='/__scheduled')return this.reminders();
+  const missing=this.api.missing();if(missing.length)return error(503,'Falta configuración del servidor: '+missing.join(', '),{configured:false,missing});
+  if(!['GET','POST'].includes(req.method))return error(405,'Método inválido.');
+  if(req.method==='GET'&&!allowedGet.has(a))return error(405,'Usa POST.');
+  if(req.method==='POST'&&a!=='paypal_webhook'&&req.headers.get('origin')&&req.headers.get('origin')!==new URL(E.LDV_SITE_URL).origin)return error(403,'Origen inválido. Revisa LDV_SITE_URL.');
+  let b={};if(req.method==='POST'){try{const raw=await req.text();if(new TextEncoder().encode(raw).length>4500000)return error(413,'Archivo demasiado grande.');b=JSON.parse(raw||'{}');if(!b||typeof b!=='object'||Array.isArray(b))return error(400,'Datos inválidos.');}catch{return error(400,'JSON inválido.');}}
+  // A missing mail service must not claim the owner setup request has been delivered.
+  if(['owner_request','recover','email_test'].includes(a)&&!(E.LDV_RESEND_KEY&&E.LDV_MAIL_FROM))return error(503,'Falta configurar el servicio de correo.');
+  const d=this.load(),mail=[];let r=await this.api.route(d,a,b,req,url,req.headers.get('cf-connecting-ip')||'unknown',mail);this.save(d);
+  let failed=false;for(const args of mail){try{await this.api.send(...args)}catch{failed=true;console.error('LDV: fallo de envío de correo')}}
+  if(failed&&['owner_request','recover','email_test'].includes(a))return error(503,'No se pudo enviar el correo. Comprueba Resend y reintenta.');
+  if(failed&&r.headers.get('content-type')==='application/json')return json({...await r.json(),emailWarning:true},r.status);
+  return r;
+ }
+ async reminders(){const E=this.env;if(this.api.missing().length||!E.LDV_RESEND_KEY||!E.LDV_MAIL_FROM)return error(503,'Falta configurar correo o servidor.');const d=this.load();let sent=0,failed=0;const start=Date.now();for(const u of Object.values(d.users).filter(u=>eligible(u)).sort((a,b)=>Date.parse(a.m.valid_until)-Date.parse(b.m.valid_until))){if(Date.now()-start>18000||sent+failed>=10)break;const until=u.m.valid_until,key=createHash('sha256').update(u.id+'|'+until).digest('hex');try{const r=await fetch('https://api.resend.com/emails',{method:'POST',signal:AbortSignal.timeout(4000),headers:{Authorization:'Bearer '+E.LDV_RESEND_KEY,'Content-Type':'application/json','Idempotency-Key':'ldv-renewal-'+key},body:JSON.stringify({from:E.LDV_MAIL_FROM,to:[u.email],...message(u,E.LDV_SITE_URL)})});if(!r.ok)throw Error('mail');u.m.reminder_sent_for=until;this.save(d);sent++;}catch{failed++;console.error('LDV recordatorio pendiente');}}return json({sent,failed},failed?503:200);}
+}
