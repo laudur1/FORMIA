@@ -1,4 +1,5 @@
 name = "form"
+keep_vars = true
 main = "cloudflare/worker.mjs"
 compatibility_date = "2026-08-04"
 compatibility_flags = ["nodejs_compat"]
@@ -20,3 +21,6 @@ new_sqlite_classes = ["LdvState"]
 
 [triggers]
 crons = ["0 * * * *"]
+
+[vars]
+LDV_SITE_URL = "https://form.lvdv.workers.dev"
