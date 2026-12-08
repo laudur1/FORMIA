@@ -1,4 +1,5 @@
 import { makeApi } from './api.mjs';
+import { submit } from './submissions.mjs';
 import { eligible, message } from './reminders.mjs';
 import atelier from './atelier.mjs';
 import { createHash } from 'node:crypto';
@@ -9,7 +10,7 @@ const stateStub=env=>env.LDV_STATE.get(env.LDV_STATE.idFromName('formldv-product
 export default {
  async fetch(req,env){
   const url=new URL(req.url);
-  if(['/api','/.netlify/functions/api'].includes(url.pathname)){
+  if(['/api','/.netlify/functions/api','/submissions'].includes(url.pathname)){
    try{return await stateStub(env).fetch(req)}catch(e){console.error('LDV Worker API failure',e.name);return error(503,'Servidor temporalmente no disponible. Consulta los registros de Cloudflare.');}
   }
   // Only public assets are accessible; the editor is served through the authenticated API.
@@ -25,6 +26,7 @@ export class LdvState {
  save(d){const value=JSON.stringify(d);const parts=[];for(let i=0;i<value.length;){let end=Math.min(value.length,i+32768);if(end<value.length&&/[\uD800-\uDBFF]/.test(value[end-1]))end--;parts.push(value.slice(i,end));i=end;}this.ctx.storage.transactionSync(()=>{const sql=this.ctx.storage.sql;const old=sql.exec('SELECT idx,data FROM state_chunks ORDER BY idx').toArray();for(let i=0;i<parts.length;i++)if(old[i]?.data!==parts[i])sql.exec('INSERT INTO state_chunks(idx,data) VALUES(?,?) ON CONFLICT(idx) DO UPDATE SET data=excluded.data',i,parts[i]);if(old.length>parts.length)sql.exec('DELETE FROM state_chunks WHERE idx>=?',parts.length);});}
  async handle(req){const url=new URL(req.url),a=url.searchParams.get('action')||'config',E=this.env;
   if(url.hostname==='internal.invalid'&&url.pathname==='/__scheduled')return this.reminders();
+  if(url.pathname==='/submissions')return submit(req,E,()=>this.allowSubmission(req));
   const missing=this.api.missing();if(missing.length)return error(503,'Falta configuración del servidor: '+missing.join(', '),{configured:false,missing});
   if(!['GET','POST'].includes(req.method))return error(405,'Método inválido.');
   if(req.method==='GET'&&!allowedGet.has(a))return error(405,'Usa POST.');
@@ -38,5 +40,6 @@ export class LdvState {
   if(failed&&r.headers.get('content-type')==='application/json')return json({...await r.json(),emailWarning:true},r.status);
   return r;
  }
+ allowSubmission(req){const sql=this.ctx.storage.sql,now=Date.now(),window=Math.floor(now/3600000),ip=createHash('sha256').update(req.headers.get('cf-connecting-ip')||'unknown').digest('hex');sql.exec('CREATE TABLE IF NOT EXISTS submission_limits (k TEXT PRIMARY KEY, w INTEGER NOT NULL, n INTEGER NOT NULL)');return this.ctx.storage.transactionSync(()=>{sql.exec('DELETE FROM submission_limits WHERE w<?',window);const keys=[['ip:'+ip,8],['global',100]];for(const [k,max] of keys){const row=sql.exec('SELECT n FROM submission_limits WHERE k=? AND w=?',k,window).toArray()[0];if((row?.n||0)>=max)return false;}for(const [k] of keys)sql.exec('INSERT INTO submission_limits(k,w,n) VALUES(?,?,1) ON CONFLICT(k) DO UPDATE SET n=n+1',k,window);return true;});}
  async reminders(){const E=this.env;if(this.api.missing().length||!E.LDV_RESEND_KEY||!E.LDV_MAIL_FROM)return error(503,'Falta configurar correo o servidor.');const d=this.load();let sent=0,failed=0;const start=Date.now();for(const u of Object.values(d.users).filter(u=>eligible(u)).sort((a,b)=>Date.parse(a.m.valid_until)-Date.parse(b.m.valid_until))){if(Date.now()-start>18000||sent+failed>=10)break;const until=u.m.valid_until,key=createHash('sha256').update(u.id+'|'+until).digest('hex');try{const r=await fetch('https://api.resend.com/emails',{method:'POST',signal:AbortSignal.timeout(4000),headers:{Authorization:'Bearer '+E.LDV_RESEND_KEY,'Content-Type':'application/json','Idempotency-Key':'ldv-renewal-'+key},body:JSON.stringify({from:E.LDV_MAIL_FROM,to:[u.email],...message(u,E.LDV_SITE_URL)})});if(!r.ok)throw Error('mail');u.m.reminder_sent_for=until;this.save(d);sent++;}catch{failed++;console.error('LDV recordatorio pendiente');}}return json({sent,failed},failed?503:200);}
 }
