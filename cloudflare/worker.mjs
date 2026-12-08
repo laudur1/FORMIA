@@ -26,11 +26,21 @@ async function deliverMail(env,to,subject,text){
  if(!key.startsWith('re_'))return 'RESEND_KEY_FORMAT: la clave configurada no comienza por re_.';
  if(!from)return 'RESEND_FROM_MISSING: falta el remitente autorizado.';
  try{
-  const r=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},signal:AbortSignal.timeout(8000),body:JSON.stringify({from,to:[to],subject,text})});
+  const r=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'manual',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},signal:AbortSignal.timeout(8000),body:JSON.stringify({from,to:[to],subject,text})});
   if(r.ok)return null;
+  if(r.status>=300&&r.status<400)return 'RESEND_REDIRECT: redirección no autorizada; no se reenviaron las credenciales.';
   let detail='';try{const payload=await r.json();if(typeof payload.message==='string')detail=payload.message.slice(0,2000)}catch{}
   return mailProblem(r.status,detail);
- }catch(e){return e?.name==='TimeoutError'||e?.name==='AbortError'?'RESEND_TIMEOUT: se agotó el tiempo de conexión con Resend.':'RESEND_NETWORK: Cloudflare no logró completar la conexión con Resend.'}
+ }catch(e){
+  const message=String(e?.message||'');
+  if(e?.name==='TimeoutError'||e?.name==='AbortError')return 'RESEND_TIMEOUT: se agotó el tiempo de conexión con Resend.';
+  if(/header|bytestring|invalid character/i.test(message))return 'RESEND_HEADER: revisa el formato de la clave API en Cloudflare.';
+  if(/redirect/i.test(message))return 'RESEND_REDIRECT: error de compatibilidad en la redirección.';
+  if(/dns|resolve|name resolution/i.test(message))return 'RESEND_DNS: no se pudo resolver el servidor de Resend.';
+  if(/ssl|tls|certificate/i.test(message))return 'RESEND_TLS: fallo de conexión HTTPS.';
+  if(/different request|request context/i.test(message))return 'RESEND_CONTEXT: fallo de contexto de ejecución de Cloudflare.';
+  return 'RESEND_NETWORK: Cloudflare no logró completar la conexión con Resend.';
+ }
 }
 
 export default {
