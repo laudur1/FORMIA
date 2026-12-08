@@ -91,7 +91,7 @@ async function route(d,a,b,req,url,ip,mail){const now=Date.now(), users=Object.v
   if(own)return err(403,'No aplica.');if(!ppReady())return err(503,'PayPal Checkout no está configurado.');
   const orders=d.ppOrders||={};
   if(a==='checkout'){
-   if(!rate(d,'checkout:'+u.id,8,3600000))return err(429,'Demasiados intentos de pago.');
+   if(!rate(d,'checkout-burst:'+u.id,1,3000))return err(429,'Espera tres segundos y vuelve a intentar abrir PayPal.');
    let id=randomUUID(),site=E.LDV_SITE_URL.replace(/\/$/,'');
    try{let o=await ppRequest('/v2/checkout/orders','POST',{intent:'CAPTURE',purchase_units:[{custom_id:u.id,payee:{merchant_id:E.PAYPAL_MERCHANT_ID},amount:{currency_code:'USD',value:'150.00'},description:'FORM LDV - 30 days'}],payment_source:{paypal:{experience_context:{return_url:site+'/?payment=approved',cancel_url:site+'/?payment=cancelled',user_action:'PAY_NOW',shipping_preference:'NO_SHIPPING'}}}},id);
     let link=o.links?.find(x=>['payer-action','approve'].includes(x.rel))?.href;if(!/^[A-Z0-9]{6,40}$/.test(o.id||'')||!link||new URL(link).origin!=='https://www.paypal.com')throw Error('Invalid approval');
