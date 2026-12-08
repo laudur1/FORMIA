@@ -1,0 +1,12 @@
+import p0 from './editor/part-0.mjs';
+import p1 from './editor/part-1.mjs';
+import p2 from './editor/part-2.mjs';
+import p3 from './editor/part-3.mjs';
+import p4 from './editor/part-4.mjs';
+import p5 from './editor/part-5.mjs';
+import p6 from './editor/part-6.mjs';
+import p7 from './editor/part-7.mjs';
+import p8 from './editor/part-8.mjs';
+import p9 from './editor/part-9.mjs';
+import p10 from './editor/part-10.mjs';
+export default [p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10].join('');
