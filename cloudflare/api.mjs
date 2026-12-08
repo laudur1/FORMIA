@@ -1,0 +1,119 @@
+import {randomBytes,randomUUID,createHash,scryptSync,timingSafeEqual,createHmac} from 'node:crypto';
+export function makeApi(E, atelier){
+const OWNER='lauraduran1924@gmail.com', DAY=86400000, PRICE=15000;
+const sha=s=>createHash('sha256').update(String(s)).digest('hex'), token=()=>randomBytes(32).toString('hex'), iso=(t=Date.now())=>new Date(t).toISOString();
+const eq=(a,b)=>{a=Buffer.from(String(a));b=Buffer.from(String(b));return a.length===b.length&&timingSafeEqual(a,b)};
+const hash=s=>{let salt=token();return salt+':'+scryptSync(String(s),salt,64).toString('hex')};
+const check=(s,h)=>{if(!h)return false;let [salt,v]=h.split(':');return eq(scryptSync(String(s),salt,64).toString('hex'),v)};
+const pin=s=>createHmac('sha256',E.LDV_PIN_PEPPER).update(String(s)).digest('hex');
+const validEmail=s=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)&&s.length<=254;
+const email=b=>String(b.email||'').trim().toLowerCase(), pw=b=>String(b.password||''), goodPw=s=>s.length>=12&&s.length<=256;
+const response=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json','cache-control':'no-store','x-content-type-options':'nosniff'}});
+const err=(status,error,extra={})=>response({error,...extra},status);
+const initial=()=>({users:{},sessions:{},links:{},payments:[],notices:[],activity:[],projects:{},backups:{},limits:{},retracts:[],paypalUser:E.LDV_PAYPAL_ME||''});
+const PAYPAL_CLIENT_ID_DEFAULT='EOiApPF3MFzps_6CCdnw1OYRR1ONPuy4-4dT6Grmu642dYPzg8rPGYf4TmAauxQBUBugvOJ2fzmrIO9q';
+const ppId=()=>E.PAYPAL_CLIENT_ID||PAYPAL_CLIENT_ID_DEFAULT;
+const ppReady=()=>E.PAYPAL_MODE==='live'&&!!E.PAYPAL_CLIENT_SECRET&&!!ppId()&&!!E.PAYPAL_MERCHANT_ID;
+const ppSetup=()=>({source:'environment',mode:E.PAYPAL_MODE||'',clientId:ppId(),secretStored:!!E.PAYPAL_CLIENT_SECRET,payeeEmail:E.LDV_PAYPAL_EMAIL||OWNER,missing:[...(!E.PAYPAL_CLIENT_SECRET?['PAYPAL_CLIENT_SECRET']:[]),...(!E.PAYPAL_MERCHANT_ID?['PAYPAL_MERCHANT_ID']:[]),...(E.PAYPAL_MODE!=='live'?['PAYPAL_MODE=live']:[])]});
+async function ppRequest(path,method='GET',body,requestId){
+ const base='https://api-m.paypal.com';
+ const auth=await fetch(base+'/v1/oauth2/token',{method:'POST',headers:{Authorization:'Basic '+Buffer.from(ppId()+':'+E.PAYPAL_CLIENT_SECRET).toString('base64'),'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=client_credentials',signal:AbortSignal.timeout(6000),redirect:'error'});
+ if(!auth.ok)throw Error('PayPal credentials');const {access_token}=await auth.json();if(!access_token)throw Error('PayPal token');
+ const r=await fetch(base+path,{method,headers:{Authorization:'Bearer '+access_token,'Content-Type':'application/json',...(requestId?{'PayPal-Request-Id':requestId,Prefer:'return=representation'}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(8000),redirect:'error'});if(!r.ok)throw Error('PayPal request');return r.json();
+}
+const usedTxn=(d,txn)=>d.payments.some(p=>['PAYPAL-MANUAL:','PAYPAL:'].some(prefix=>p.reference===prefix+txn));
+
+const missing=()=>['LDV_SITE_URL','LDV_PIN_PEPPER'].filter(k=>!E[k] || (k==='LDV_PIN_PEPPER' && E[k].length<32));
+function record(d,u,event,detail=''){d.activity.unshift({user_id:u?.id||null,event,detail,created_at:iso()});d.activity=d.activity.slice(0,5000)}
+function member(u){let m=u.m||{},access=!m.suspended_at&&!m.revoked_at&&Date.parse(m.valid_until)>Date.now();return {access:!!access,state:m.suspended_at?'suspended':access?'active':m.valid_until?'expired':'pending',suspended:!!m.suspended_at,startedAt:m.started_at||null,validUntil:m.valid_until||null,cancelledAt:m.cancelled_at||null,suspendedAt:m.suspended_at||null}}
+const manual=d=>({email:E.LDV_PAYPAL_EMAIL||OWNER,user:d.paypalUser||E.LDV_PAYPAL_ME||'',link:(d.paypalUser||E.LDV_PAYPAL_ME)?'https://paypal.me/'+(d.paypalUser||E.LDV_PAYPAL_ME)+'/150USD':(E.LDV_PAYPAL_LINK||'https://www.paypal.com/ncp/payment/49SZAFBRQG5Y6'),price:150,currency:'USD'});
+const safeUser=u=>({id:u.id,email:u.email,name:u.name,verified:u.verified,createdAt:u.createdAt,lastSignIn:u.lastSignIn,...member(u)});
+function revoke(d,id){for(let k in d.sessions)if(d.sessions[k].id===id)delete d.sessions[k]}
+function rate(d,k,max,period=900000){let r=d.limits[k];if(!r||r.until<Date.now())r=d.limits[k]={n:0,until:Date.now()+period};return ++r.n<=max}
+function issueLink(d,u,kind){let t=token();for(let k in d.links)if(d.links[k].id===u.id&&d.links[k].kind===kind)delete d.links[k];d.links[sha(t)]={id:u.id,kind,until:Date.now()+3600000};return t}
+async function send(to,subject,text){let r=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+E.LDV_RESEND_KEY,'Content-Type':'application/json'},signal:AbortSignal.timeout(8000),body:JSON.stringify({from:E.LDV_MAIL_FROM,to:[to],subject,text})});if(!r.ok)throw Error('Correo no disponible');}
+async function captureOrder(d,u,id,verifiedEvent=''){const orders=d.ppOrders||={},m=u.m||={},now=Date.now();if(!Object.hasOwn(orders,id)||orders[id].user_id!==u.id)return err(403,'Orden no asociada a esta cuenta.');let order=orders[id];if(order.checkout_status==='completed')return response({ok:true,valid_until:order.valid_until});
+  try{let o=await ppRequest('/v2/checkout/orders/'+id);if(o.purchase_units?.length!==1||o.purchase_units[0].payee?.merchant_id!==E.PAYPAL_MERCHANT_ID||o.purchase_units[0].custom_id!==u.id)return err(409,'No se pudo verificar la cuenta receptora de PayPal.');if(o.status==='APPROVED'){await ppRequest('/v2/checkout/orders/'+id+'/capture','POST',{},order.capture_request);o=await ppRequest('/v2/checkout/orders/'+id);}
+   let units=o.purchase_units||[],unit=units[0],caps=unit?.payments?.captures||[],cap=caps[0];
+   if(o.id!==id||units.length!==1||unit.custom_id!==u.id||unit.payee?.merchant_id!==E.PAYPAL_MERCHANT_ID||caps.length!==1||o.status!=='COMPLETED'||cap.status!=='COMPLETED'||cap.amount?.currency_code!=='USD'||cap.amount?.value!=='150.00'||!/^[A-Z0-9]{6,40}$/.test(cap.id||''))return err(409,'PayPal aún no ha confirmado un pago completo de USD 150. Vuelve a comprobar el estado.');
+   if(usedTxn(d,cap.id))return err(409,'Transacción ya registrada. Consulta con administración.');
+   let active=member(u).access,until=iso((active?Date.parse(m.valid_until):now)+30*DAY);if(!active)m.started_at=iso();m.valid_until=until;m.cancelled_at=null;m.revoked_at=null;let ref='PAYPAL:'+cap.id;d.payments.push({reference:ref,email:u.email,user_id:u.id,amount_cents:PRICE,currency:'USD',confirmed_at:iso(),valid_until:until,payment_status:'approved',verified_webhook_id:verifiedEvent||'PayPal Orders API'});order.checkout_status='completed';order.valid_until=until;for(let n of d.notices)if(n.user_id===u.id&&n.txn===cap.id&&n.status==='pendiente')n.status='activada';record(d,u,'payment',ref);return response({ok:true,valid_until:until});
+  }catch{return err(502,'No se pudo comprobar el pago con PayPal. No pagues de nuevo: reintenta confirmar la misma orden.');}
+}
+async function webhook(d,b,req){
+ if(!ppReady()||!E.PAYPAL_WEBHOOK_ID)return err(503,'Webhook no configurado.');
+ if(!['CHECKOUT.ORDER.APPROVED','PAYMENT.CAPTURE.COMPLETED'].includes(b.event_type))return response({ok:true,ignored:true});
+ const fields=Object.fromEntries(['auth_algo','cert_url','transmission_id','transmission_sig','transmission_time'].map(k=>[k,req.headers.get('paypal-'+k.replaceAll('_','-'))]));if(Object.values(fields).some(v=>!v))return err(400,'Firma de PayPal ausente.');
+ try{const verified=await ppRequest('/v1/notifications/verify-webhook-signature','POST',{...fields,webhook_id:E.PAYPAL_WEBHOOK_ID,webhook_event:b});if(verified.verification_status!=='SUCCESS')return err(403,'Firma de PayPal inválida.');
+ let id=String(b.event_type==='CHECKOUT.ORDER.APPROVED'?b.resource?.id:b.resource?.supplementary_data?.related_ids?.order_id||'');if(!/^[A-Z0-9]{6,40}$/.test(id))return response({ok:true,ignored:true});let order=d.ppOrders?.[id],u=order&&d.users[order.user_id];if(!u||u.email===OWNER)return response({ok:true,ignored:true});if(order.checkout_status==='completed')return response({ok:true,alreadyCompleted:true});
+ // A suspended or blocked user cannot initiate new captures; already-captured payments can still be recorded.
+ if((u.blocked||u.m?.suspended_at)&&b.event_type==='CHECKOUT.ORDER.APPROVED')return response({ok:true,ignored:true});
+ return captureOrder(d,u,id,String(b.id||'PayPal webhook').slice(0,100));
+ }catch{return err(502,'No se pudo verificar la notificación de PayPal.');}
+}
+async function route(d,a,b,req,url,ip,mail){const now=Date.now(), users=Object.values(d.users), find=e=>users.find(u=>u.email===e), owner=find(OWNER), e=email(b), secret=pw(b), byId=id=>typeof id==='string'&&Object.hasOwn(d.users,id)?d.users[id]:undefined, key=sha((req.headers.get('authorization')||'').replace(/^Bearer /,''));
+ for(let k in d.sessions)if(d.sessions[k].until<=now)delete d.sessions[k];for(let k in d.links)if(d.links[k].until<=now)delete d.links[k];for(let k in d.limits)if(d.limits[k].until<=now)delete d.limits[k];
+ const config={configured:true,missing:[],price:150,currency:'USD',paymentConfigured:ppReady(),paymentMode:ppReady()?'live':null,ownerSetupRequired:!owner,version:'LDV-1'};
+ if(a==='config'||a==='diagnostic')return response(config);
+ if(a==='paypal_webhook')return webhook(d,b,req);
+ if(a==='owner_request'){
+  if(owner)return err(409,'La administradora ya fue registrada.');
+  if(e!==OWNER)return err(403,'Correo administrativo no autorizado.');
+  if(!rate(d,'owner-mail:'+ip,3,3600000)||!rate(d,'owner-mail-global',6,3600000))return err(429,'Demasiadas solicitudes. Intenta más tarde.');
+  let t=token();d.links[sha(t)]={kind:'owner_setup',id:null,until:now+30*60000};
+  mail.push([OWNER,'Configura tu cuenta administrativa FORM LDV',E.LDV_SITE_URL+'/?open=admin#owner_token='+t+'\nEnlace válido durante 30 minutos. Si no lo solicitaste, ignóralo.']);return response({ok:true});
+ }
+ if(a==='owner_setup'){
+  if(owner)return err(409,'La administradora ya fue registrada.');if(!rate(d,'setup:'+ip,5))return err(429,'Demasiados intentos.');
+  let k=sha(b.ownerToken||''),l=d.links[k];if(e!==OWNER||!l||l.kind!=='owner_setup'||l.until<=now)return err(403,'Enlace de correo inválido o vencido. Solicita otro.');
+  if(!goodPw(secret)||secret!==b.confirmPassword||!/^\d{6}$/.test(b.code||'')||b.code!==b.confirmCode)return err(400,'Contraseña de mínimo 12 caracteres y código de seis números coincidentes.');
+  let id=randomUUID();d.users[id]={id,email:OWNER,name:'Laura Durán',verified:true,pass:hash(secret),code:pin(b.code),createdAt:iso(),m:{}};for(let k in d.links)if(d.links[k].kind==='owner_setup')delete d.links[k];record(d,d.users[id],'owner_setup');return response({ok:true,email:OWNER});
+ }
+ if(a==='signup'){
+  if(!rate(d,'signup:'+ip,10,3600000))return err(429,'Demasiados registros.');if(e===OWNER)return err(403,'Correo reservado.');if(!validEmail(e)||!goodPw(secret)||!String(b.name||'').trim()||b.privacyAccepted!==true)return err(400,'Revisa los datos; contraseña de mínimo 12 caracteres y aceptación de términos.');
+  if(find(e))return err(409,'La cuenta ya existe.');let id=randomUUID(),u=d.users[id]={id,email:e,name:String(b.name).trim().slice(0,120),pass:hash(secret),verified:false,createdAt:iso(),lang:b.lang||'es',m:{},consent:{version:b.privacyVersion,at:iso()}};record(d,u,'registration');return response({ok:true});
+ }
+ if(a==='verify'){let k=sha(url.searchParams.get('token')||''),l=d.links[k];if(!l||l.kind!=='verify')return err(400,'Enlace vencido o utilizado.');byId(l.id).verified=true;delete d.links[k];return new Response(null,{status:303,headers:{location:E.LDV_SITE_URL+'/#type=signup','cache-control':'no-store'}})}
+ if(a==='resend_verification')return err(410,'La verificación de clientes ya no es necesaria.');
+ if(a==='recover'){if(!rate(d,a+':'+sha(e),3,3600000)||!rate(d,a+':'+ip,15,3600000))return err(429,'Intenta más tarde.');let u=find(e);if(u&&u.email!==OWNER){let t=issueLink(d,u,'recover');mail.push([e,'Recupera tu contraseña',E.LDV_SITE_URL+'/#type=recovery&access_token='+t])}return response({ok:true})}
+ if(a==='reset_password'){let k=sha(b.accessToken||''),l=d.links[k];if(!l||l.kind!=='recover'||!goodPw(secret)||byId(l.id).email===OWNER)return err(403,'Enlace inválido o contraseña demasiado corta.');byId(l.id).pass=hash(secret);delete d.links[k];revoke(d,l.id);return response({ok:true})}
+ if(a==='login'){
+  if(!rate(d,'login:'+sha(e),10)||!rate(d,'login-ip:'+ip,50))return err(429,'Demasiados intentos. Intenta más tarde.');let u=find(e);if(!u||secret.length>256||!check(secret,u.pass))return err(401,'Correo o contraseña incorrectos.');let own=u.email===OWNER;if(own&&!u.verified)return err(401,'Verifica tu correo.',{unverified:true});if(own&&!eq(pin(b.otp||''),u.code))return err(401,'Introduce tu código de seguridad de seis dígitos.',{otpRequired:true});if(u.m?.suspended_at||u.blocked)return err(403,'Cuenta suspendida.');let open=Object.values(d.sessions).filter(s=>s.id===u.id);if(own||b.closeOthers===true)revoke(d,u.id);else if(open.length>=2)return err(409,'Límite de dos pantallas.',{screenLimit:true});let t=token();d.sessions[sha(t)]={id:u.id,until:now+(own?1800000:3600000),absolute:now+DAY};u.lastSignIn=iso();record(d,u,'login',own?'owner':'customer');return response({token:t,owner:own,email:u.email});
+ }
+ let s=d.sessions[key],u=s&&byId(s.id);if(!u||s.absolute<now)return err(401,'Sesión vencida.');let own=u.email===OWNER,m=u.m||=( {} ),st=member(u);if(u.blocked||st.suspended){delete d.sessions[key];return err(401,'Cuenta suspendida.')}s.until=Math.min(s.absolute,now+(own?1800000:3600000));
+ if(a==='status')return response({email:u.email,userId:u.id,lang:u.lang||'es',owner:own,role:own?'admin':'usuario',...st,access:own||st.access,manualPay:manual(d),payNotice:d.notices.filter(n=>n.user_id===u.id).at(-1)||null,price:150,paymentConfigured:ppReady(),paymentMode:ppReady()?'live':null});
+ if(a==='logout'){delete d.sessions[key];return response({ok:true})}
+ if(a==='account')return response({...st,email:u.email,name:u.name,owner:own,payments:d.payments.filter(p=>p.user_id===u.id),price:150});
+ if(a==='set_lang'){if(['es','en','fr','pt','de','it'].includes(b.lang))u.lang=b.lang;return response({ok:true})}
+ if(a==='profile'){if(!String(b.name||'').trim())return err(400,'Nombre obligatorio.');u.name=String(b.name).slice(0,120);return response({ok:true})}
+ if(a==='change_password'||a==='owner_credentials'){if(a==='owner_credentials'&&!own||a==='change_password'&&own)return err(403,'No autorizado.');if(!rate(d,'credentials:'+u.id,5)||!check(b.currentPassword||'',u.pass)||own&&!eq(pin(b.currentCode||''),u.code))return err(403,'Credenciales incorrectas.');if(a==='owner_credentials'&&b.kind==='code'){if(!/^\d{6}$/.test(b.code||'')||b.code!==b.confirm)return err(400,'Código inválido.');u.code=pin(b.code)}else{if(!goodPw(secret)||own&&secret!==b.confirm)return err(400,'Contraseña inválida.');u.pass=hash(secret)}revoke(d,u.id);return response({ok:true})}
+ if(a==='checkout'||a==='capture_payment'){
+  if(own)return err(403,'No aplica.');if(!ppReady())return err(503,'PayPal Checkout no está configurado.');
+  const orders=d.ppOrders||={};
+  if(a==='checkout'){
+   if(!rate(d,'checkout:'+u.id,8,3600000))return err(429,'Demasiados intentos de pago.');
+   let id=randomUUID(),site=E.LDV_SITE_URL.replace(/\/$/,'');
+   try{let o=await ppRequest('/v2/checkout/orders','POST',{intent:'CAPTURE',purchase_units:[{custom_id:u.id,payee:{merchant_id:E.PAYPAL_MERCHANT_ID},amount:{currency_code:'USD',value:'150.00'},description:'FORM LDV - 30 days'}],payment_source:{paypal:{experience_context:{return_url:site+'/?payment=approved',cancel_url:site+'/?payment=cancelled',user_action:'PAY_NOW',shipping_preference:'NO_SHIPPING'}}}},id);
+    let link=o.links?.find(x=>['payer-action','approve'].includes(x.rel))?.href;if(!/^[A-Z0-9]{6,40}$/.test(o.id||'')||!link||new URL(link).origin!=='https://www.paypal.com')throw Error('Invalid approval');
+    orders[o.id]={order_id:o.id,user_id:u.id,email:u.email,checkout_status:'created',created_at:iso(),capture_request:randomUUID()};return response({approvalUrl:link});
+   }catch{return err(502,'No se pudo abrir PayPal. Comprueba las credenciales Live o utiliza el pago manual.');}
+  }
+  let id=String(b.orderId||'');if(!/^[A-Z0-9]{6,40}$/.test(id))return err(400,'Orden inválida.');return captureOrder(d,u,id);
+ }
+ if(a==='pay_notice'){if(own)return err(403,'No aplica.');let txn=String(b.txn||'').trim().toUpperCase();if(!/^[A-Z0-9-]{6,40}$/.test(txn))return err(400,'ID inválido.');if(usedTxn(d,txn)||d.notices.some(n=>n.txn===txn&&n.status!=='descartada'))return err(409,'ID ya registrado.');let n={id:randomUUID(),user_id:u.id,name:u.name,email:u.email,txn,note:String(b.note||'').slice(0,300),at:iso(),status:'pendiente',provisional:false};d.notices.push(n);mail.push([OWNER,'Pago pendiente FORM LDV',`Usuario: ${u.email}\nID: ${txn}\nVerifica en PayPal antes de activar.`]);return response(n)}
+ if(a==='cancel'){m.cancelled_at=iso();return response({ok:true})}
+ if(a==='retract_status'||a==='retract_request'){let p=d.payments.filter(p=>p.user_id===u.id&&p.payment_status==='approved').at(-1);let end=p?new Date(p.confirmed_at):new Date(0),n=0;while(n<5){end.setUTCDate(end.getUTCDate()+1);if(![0,6].includes(end.getUTCDay()))n++}let eligible=!!p&&!d.retracts.some(r=>r.reference===p.reference)&&now<=+end;if(a==='retract_status')return response({eligible,deadline:end.toISOString(),reference:p?.reference,paidAt:p?.confirmed_at,amount_cents:p?.amount_cents,currency:'USD'});if(!eligible||b.confirm!==true||own)return err(400,'Solicitud no disponible.');let r={id:randomUUID(),user_id:u.id,email:u.email,name:u.name,reference:p.reference,amount_cents:p.amount_cents,currency:'USD',paid_at:p.confirmed_at,requested_at:iso(),refund_due:iso(now+15*DAY),refund:'pendiente'};d.retracts.push(r);m.revoked_at=iso();u.blocked=true;revoke(d,u.id);mail.push([OWNER,'Solicitud de retracto',u.email+' · '+p.reference]);return response({...r,ok:true})}
+ if(['atelier','projects','project','project_save','project_delete','backup_get','backup_save'].includes(a)){if(!own&&!st.access)return err(402,'Membresía activa requerida.');let ps=d.projects[u.id]||={};if(a==='atelier')return new Response(atelier,{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store'}});if(a==='projects')return response({projects:Object.values(ps).map(({id,name,updated_at})=>({id,name,updated_at}))});if(a==='project'){let id=url.searchParams.get('id'),p=Object.hasOwn(ps,id)?ps[id]:null;return p?response(p):err(404,'Proyecto no encontrado.')}if(a==='project_delete'){delete ps[b.id];return response({ok:true})}if(a==='project_save'){let id=b.id&&Object.hasOwn(ps,b.id)?b.id:randomUUID();ps[id]={id,name:String(b.name||'Sin nombre').slice(0,120),updated_at:iso(),data:b.data};return response({id})}if(a==='backup_get')return response({backup:d.backups[u.id]?.data||null});if(!b.data||b.data.version!==56||!Array.isArray(b.data.projects))return err(400,'Copia inválida.');d.backups[u.id]={data:b.data,savedAt:iso()};return response({ok:true})}
+ if(!own)return err(403,'Solo la administradora.');
+ if(a==='admin')return response({members:users.filter(x=>x.email!==OWNER).map(x=>({...safeUser(x),sessions:Object.values(d.sessions).filter(s=>s.id===x.id).length})),payments:d.payments,payNotices:d.notices,retracts:d.retracts,activity:d.activity,sessions:Object.values(d.sessions).map(s=>({user_id:s.id,email:byId(s.id)?.email,expires_at:iso(s.until)})),orders:Object.values(d.ppOrders||{}),manualPay:manual(d),price:150,paymentConfigured:ppReady(),paymentMode:ppReady()?'live':null,paymentSetup:ppSetup(),emailSetup:{ready:!!(E.LDV_RESEND_KEY&&E.LDV_MAIL_FROM),from:E.LDV_MAIL_FROM,keyStored:!!E.LDV_RESEND_KEY,source:'environment'},security:{ownerEmail:OWNER,ownerId:u.id,ownerIdLocked:true,twoFactor:true},truncated:false});
+ if(a==='manual_activate'){let t=byId(b.userId),txn=String(b.txn||'').trim().toUpperCase();if(!t||t.email===OWNER||t.blocked||t.m?.suspended_at||!/^[A-Z0-9-]{6,40}$/.test(txn))return err(400,'Usuario o ID inválido; revisa suspensión.');let ref='PAYPAL-MANUAL:'+txn;if(usedTxn(d,txn)||d.notices.some(n=>n.txn===txn&&n.user_id!==t.id&&n.status!=='descartada'))return err(409,'ID ya utilizado o pertenece a otro usuario.');if(b.noticeId&&!d.notices.some(n=>n.id===b.noticeId&&n.user_id===t.id&&n.txn===txn&&n.status==='pendiente'))return err(409,'Aviso no coincide.');let tm=t.m||={},active=member(t).access,until=iso((active?Date.parse(tm.valid_until):now)+30*DAY);if(!active)tm.started_at=iso();tm.valid_until=until;tm.cancelled_at=null;tm.revoked_at=null;d.payments.push({reference:ref,email:t.email,user_id:t.id,amount_cents:PRICE,currency:'USD',confirmed_at:iso(),valid_until:until,payment_status:'approved',verified_webhook_id:'Confirmación manual'});for(let n of d.notices)if(n.user_id===t.id&&n.txn===txn&&n.status==='pendiente')n.status='activada';record(d,t,'payment',ref);return response({ok:true,valid_until:until})}
+ if(a==='notice_dismiss'){let n=d.notices.find(n=>n.id===b.id&&n.status==='pendiente');if(!n)return err(404,'Aviso no encontrado.');n.status='descartada';return response({ok:true})}
+ if(a==='manual_settings'){let v=String(b.user||'').trim().replace(/^https?:\/\/(www\.)?paypal\.me\//i,'');if(v&&!/^[A-Za-z0-9]{3,40}$/.test(v))return err(400,'Usuario PayPal.me inválido.');d.paypalUser=v;return response({ok:true})}
+ if(a==='suspend'||a==='reactivate'||a==='revoke'){let t=a==='revoke'?find(email(b)):byId(b.userId);if(!t||t.email===OWNER)return err(400,'Usuario inválido.');if(a==='suspend'){t.m.suspended_at=iso();revoke(d,t.id)}else if(a==='reactivate')t.m.suspended_at=null;else revoke(d,t.id);record(d,t,a);return response({ok:true})}
+ if(a==='retract_update'){let r=d.retracts.find(x=>x.id===b.id);if(!r)return err(404,'Solicitud no encontrada.');let t=byId(r.user_id);if(b.op==='refunded'){r.refund='reembolsado';let p=d.payments.find(p=>p.reference===r.reference);if(p)p.payment_status='refunded'}else if(b.op==='unblock')t.blocked=false;else if(b.op==='block'){t.blocked=true;revoke(d,t.id)}else return err(400,'Operación inválida.');return response({ok:true})}
+ if(a==='email_test'){mail.push([OWNER,'Prueba FORM LDV','Correo de prueba.']);return response({ok:true,to:OWNER})}
+ return err(501,'Esta acción no está habilitada en el parche comercial manual.');
+}
+
+return {route,initial,missing,send,response,err};
+}
