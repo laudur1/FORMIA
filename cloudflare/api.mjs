@@ -20,11 +20,11 @@ async function ppRequest(path,method='GET',body,requestId){
  const base='https://api-m.paypal.com';
  let stage='AUTH_CONNECTION';
  try{
-  const auth=await fetch(base+'/v1/oauth2/token',{method:'POST',headers:{Authorization:'Basic '+Buffer.from(ppId()+':'+E.PAYPAL_CLIENT_SECRET).toString('base64'),'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=client_credentials',signal:AbortSignal.timeout(6000),redirect:'error'});
+  const auth=await fetch(base+'/v1/oauth2/token',{method:'POST',headers:{Authorization:'Basic '+Buffer.from(ppId()+':'+E.PAYPAL_CLIENT_SECRET).toString('base64'),'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=client_credentials',signal:AbortSignal.timeout(6000),redirect:'manual'});
   if(!auth.ok)throw ppFailure('AUTH_HTTP',auth.status);
   stage='AUTH_TOKEN';const {access_token}=await auth.json();if(!access_token)throw ppFailure('AUTH_TOKEN');
   stage='API_CONNECTION';
-  const r=await fetch(base+path,{method,headers:{Authorization:'Bearer '+access_token,'Content-Type':'application/json',...(requestId?{'PayPal-Request-Id':requestId,Prefer:'return=representation'}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(8000),redirect:'error'});
+  const r=await fetch(base+path,{method,headers:{Authorization:'Bearer '+access_token,'Content-Type':'application/json',...(requestId?{'PayPal-Request-Id':requestId,Prefer:'return=representation'}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(8000),redirect:'manual'});
   if(!r.ok)throw ppFailure('API_HTTP',r.status);
   stage='API_RESPONSE';return await r.json();
  }catch(e){
