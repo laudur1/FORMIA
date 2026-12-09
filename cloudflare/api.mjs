@@ -15,11 +15,22 @@ const PAYPAL_CLIENT_ID_DEFAULT='EOiApPF3MFzps_6CCdnw1OYRR1ONPuy4-4dT6Grmu642dYPz
 const ppId=()=>E.PAYPAL_CLIENT_ID||PAYPAL_CLIENT_ID_DEFAULT;
 const ppReady=()=>E.PAYPAL_MODE==='live'&&!!E.PAYPAL_CLIENT_SECRET&&!!ppId()&&!!E.PAYPAL_MERCHANT_ID;
 const ppSetup=()=>({source:'environment',mode:E.PAYPAL_MODE||'',clientId:ppId(),secretStored:!!E.PAYPAL_CLIENT_SECRET,payeeEmail:E.LDV_PAYPAL_EMAIL||OWNER,missing:[...(!E.PAYPAL_CLIENT_SECRET?['PAYPAL_CLIENT_SECRET']:[]),...(!E.PAYPAL_MERCHANT_ID?['PAYPAL_MERCHANT_ID']:[]),...(E.PAYPAL_MODE!=='live'?['PAYPAL_MODE=live']:[])]});
+const ppFailure=(stage,status=0)=>Object.assign(Error('PayPal '+stage),{paypalStage:stage,paypalStatus:status});
 async function ppRequest(path,method='GET',body,requestId){
  const base='https://api-m.paypal.com';
- const auth=await fetch(base+'/v1/oauth2/token',{method:'POST',headers:{Authorization:'Basic '+Buffer.from(ppId()+':'+E.PAYPAL_CLIENT_SECRET).toString('base64'),'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=client_credentials',signal:AbortSignal.timeout(6000),redirect:'error'});
- if(!auth.ok)throw Error('PayPal credentials');const {access_token}=await auth.json();if(!access_token)throw Error('PayPal token');
- const r=await fetch(base+path,{method,headers:{Authorization:'Bearer '+access_token,'Content-Type':'application/json',...(requestId?{'PayPal-Request-Id':requestId,Prefer:'return=representation'}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(8000),redirect:'error'});if(!r.ok)throw Error('PayPal request');return r.json();
+ let stage='AUTH_CONNECTION';
+ try{
+  const auth=await fetch(base+'/v1/oauth2/token',{method:'POST',headers:{Authorization:'Basic '+Buffer.from(ppId()+':'+E.PAYPAL_CLIENT_SECRET).toString('base64'),'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=client_credentials',signal:AbortSignal.timeout(6000),redirect:'error'});
+  if(!auth.ok)throw ppFailure('AUTH_HTTP',auth.status);
+  stage='AUTH_TOKEN';const {access_token}=await auth.json();if(!access_token)throw ppFailure('AUTH_TOKEN');
+  stage='API_CONNECTION';
+  const r=await fetch(base+path,{method,headers:{Authorization:'Bearer '+access_token,'Content-Type':'application/json',...(requestId?{'PayPal-Request-Id':requestId,Prefer:'return=representation'}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(8000),redirect:'error'});
+  if(!r.ok)throw ppFailure('API_HTTP',r.status);
+  stage='API_RESPONSE';return await r.json();
+ }catch(e){
+  if(e?.paypalStage)throw e;
+  throw ppFailure(stage+(e?.name==='TimeoutError'||e?.name==='AbortError'?'_TIMEOUT':''));
+ }
 }
 const usedTxn=(d,txn)=>d.payments.some(p=>['PAYPAL-MANUAL:','PAYPAL:'].some(prefix=>p.reference===prefix+txn));
 
@@ -93,10 +104,18 @@ async function route(d,a,b,req,url,ip,mail){const now=Date.now(), users=Object.v
   if(a==='checkout'){
    if(!rate(d,'checkout-burst:'+u.id,1,3000))return err(429,'Espera tres segundos y vuelve a intentar abrir PayPal.');
    let id=randomUUID(),site=E.LDV_SITE_URL.replace(/\/$/,'');
+   let checkoutStage='CHECKOUT_INTERNAL';
    try{let o=await ppRequest('/v2/checkout/orders','POST',{intent:'CAPTURE',purchase_units:[{custom_id:u.id,payee:{merchant_id:E.PAYPAL_MERCHANT_ID},amount:{currency_code:'USD',value:'150.00'},description:'FORM LDV - 30 days'}],payment_source:{paypal:{experience_context:{return_url:site+'/?payment=approved',cancel_url:site+'/?payment=cancelled',user_action:'PAY_NOW',shipping_preference:'NO_SHIPPING'}}}},id);
-    let link=o.links?.find(x=>['payer-action','approve'].includes(x.rel))?.href;if(!/^[A-Z0-9]{6,40}$/.test(o.id||'')||!link||new URL(link).origin!=='https://www.paypal.com')throw Error('Invalid approval');
-    orders[o.id]={order_id:o.id,user_id:u.id,email:u.email,checkout_status:'created',created_at:iso(),capture_request:randomUUID()};return response({approvalUrl:link});
-   }catch{return err(502,'No se pudo abrir PayPal. Comprueba las credenciales Live o utiliza el pago manual.');}
+    checkoutStage='APPROVAL_LINK';let link=o.links?.find(x=>['payer-action','approve'].includes(x.rel))?.href;if(!/^[A-Z0-9]{6,40}$/.test(o.id||'')||!link||new URL(link).origin!=='https://www.paypal.com')throw Error('Invalid approval');
+    checkoutStage='CHECKOUT_INTERNAL';orders[o.id]={order_id:o.id,user_id:u.id,email:u.email,checkout_status:'created',created_at:iso(),capture_request:randomUUID()};return response({approvalUrl:link});
+   }catch(e){
+    const known=['AUTH_CONNECTION','AUTH_CONNECTION_TIMEOUT','AUTH_HTTP','AUTH_TOKEN','AUTH_TOKEN_TIMEOUT','API_CONNECTION','API_CONNECTION_TIMEOUT','API_HTTP','API_RESPONSE','API_RESPONSE_TIMEOUT'];
+    const stage=known.includes(e?.paypalStage)?e.paypalStage:checkoutStage;
+    const status=Number.isInteger(e?.paypalStatus)&&e.paypalStatus>=100&&e.paypalStatus<=599?e.paypalStatus:0;
+    const diagnostic='PAYPAL_'+stage+(status?'_'+status:'');
+    console.error('FORMIA checkout: '+diagnostic);
+    return err(502,'No se pudo abrir PayPal. Código de diagnóstico: '+diagnostic+'. Puedes reintentar o utilizar el pago manual.',{diagnostic});
+   }
   }
   let id=String(b.orderId||'');if(!/^[A-Z0-9]{6,40}$/.test(id))return err(400,'Orden inválida.');return captureOrder(d,u,id);
  }
