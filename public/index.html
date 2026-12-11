@@ -327,19 +327,31 @@ function adminExemptions(host,d){
  node('h3',T('Authorized accounts: ','Cuentas autorizadas: ')+entries.filter(x=>x.active!==false).length,c);node('h3',T('Total referred users: ','Total de usuarios referidos: ')+entries.reduce((n,x)=>n+(x.referralCount||0),0),c);
  const bar=node('div','',c,'bar'),input=document.createElement('input');
  input.type='email';input.placeholder=T('User email','Correo electrónico del usuario');input.setAttribute('aria-label',input.placeholder);input.autocomplete='off';bar.append(input);
+ const socialInput=document.createElement('input');
+ socialInput.type='text';socialInput.maxLength=300;socialInput.placeholder=T('Social media (optional) · @username or link','Red social (opcional) · @usuario o enlace');socialInput.setAttribute('aria-label',T('Social media (optional)','Red social (opcional)'));socialInput.autocomplete='off';bar.append(socialInput);
  let busy=false;
  async function add(){
   if(busy)return;const email=input.value.trim().toLowerCase();
   if(!email||!input.checkValidity()){say(T('Enter a valid email.','Introduce un correo válido.'),true);return;}
   busy=true;addBtn.disabled=true;
-  try{const r=await api('exemption_add',{email});await admin();say(r.emailWarning?T('Exemption saved. Verification email could not be sent; the user can request it again.','Exención guardada. No se pudo enviar la verificación; el usuario puede solicitarla nuevamente.'):r.alreadyExempt?T('Email is already authorized.','Este correo ya está autorizado.'):T('Exemption saved.','Cuenta exenta agregada correctamente.'));}finally{busy=false;addBtn.disabled=false;}
+  try{const r=await api('exemption_add',{email,...(socialInput.value.trim()?{socialNetwork:socialInput.value.trim()}:{})});await admin();say(r.emailWarning?T('Exemption saved. Verification email could not be sent; the user can request it again.','Exención guardada. No se pudo enviar la verificación; el usuario puede solicitarla nuevamente.'):r.alreadyExempt?T('Email is already authorized.','Este correo ya está autorizado.'):T('Exemption saved.','Cuenta exenta agregada correctamente.'));}finally{busy=false;addBtn.disabled=false;}
  }
  const addBtn=button(T('Add exempt account','Agregar cuenta exenta'),add);bar.append(addBtn);
- input.addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();safe(add);}});
+ for(const field of [input,socialInput])field.addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();safe(add);}});
  if(!entries.length){node('p',T('No exempt accounts.','No hay cuentas exentas de pago.'),c,'hint');return;}
- const t=node('table','',c);
- table(t,[T('Email','Correo electrónico'),T('Registration','Registro'),T('Access','Acceso'),T('Referral code','Código de referencia'),T('Referred users','Usuarios referidos'),T('Action','Acción')],entries.map(x=>{
+ const t=node('table','',node('div','',c,'tablewrap'));
+ table(t,[T('Email','Correo electrónico'),T('Social media','Red social'),T('Referral code','Código de referencia'),T('Referred users','Usuarios referidos'),T('Registration','Registro'),T('Access','Acceso'),T('Action','Acción')],entries.map(x=>{
   const name=x.email||T('Previously authorized email (not yet identified)','Correo preautorizado (aún sin identificar)');
+  const social=document.createElement('input');social.type='text';social.maxLength=300;social.value=x.socialNetwork||'';social.placeholder=T('@username or link','@usuario o enlace');social.setAttribute('aria-label',T('Social media for ','Red social de ')+name);
+  async function saveNetwork(){
+   if(busy)return;
+   const value=social.value.trim();
+   busy=true;saveSocial.disabled=true;social.disabled=true;
+   try{await api('exemption_social',{key:x.key,socialNetwork:value});x.socialNetwork=value;social.value=value;say(T('Social media saved.','Red social guardada.'));}finally{busy=false;saveSocial.disabled=false;social.disabled=false;}
+  }
+  const saveSocial=button(T('Save social media','Guardar red social'),saveNetwork);
+  social.addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();safe(saveNetwork);}});
+  const actions=document.createElement('div');actions.className='bar';actions.append(saveSocial);
   const move=button(T('Move to paying user','Mover a usuario de pago'),async()=>{
    if(busy)return;
    if(!await window.ask177(T('Remove payment exemption for ','¿Retirar la exención de pago de ')+name+'? '+T('The account and projects will be kept. An existing paid membership remains valid.','Se conservarán la cuenta y sus proyectos. Una membresía pagada vigente seguirá siendo válida.')))return;
@@ -348,7 +360,8 @@ function adminExemptions(host,d){
   });
   const codeBox=document.createElement('div');codeBox.className='bar';node('strong',x.referralCode||'—',codeBox);if(x.referralCode)codeBox.append(button(T('Copy','Copiar'),async()=>{await navigator.clipboard.writeText(x.referralCode);say(T('Code copied.','Código copiado.'));}));
   if(x.active===false){move.disabled=true;move.textContent=T('Paying user','Usuario de pago');}
-  return [name,x.registered?T('Registered','Registrado'):T('Not registered','Sin registrar'),x.active===false?T('Exemption removed','Exención retirada'):x.access?T('Exempt — active','Exenta — activa'):x.verified?T('Exempt — no access currently','Exenta — sin acceso actual'):T('Exempt — pending verification','Exenta — pendiente de verificación'),codeBox,String(x.referralCount||0),move];
+  actions.append(move);
+  return [name,social,codeBox,String(x.referralCount||0),x.registered?T('Registered','Registrado'):T('Not registered','Sin registrar'),x.active===false?T('Exemption removed','Exención retirada'):x.access?T('Exempt — active','Exenta — activa'):x.verified?T('Exempt — no access currently','Exenta — sin acceso actual'):T('Exempt — pending verification','Exenta — pendiente de verificación'),actions];
  }));
  if(entries.some(x=>!x.email))node('p',T('For a previously authorized address not yet identified, enter its email above to associate it without creating a duplicate.','Para identificar un correo preautorizado sin nombre, introdúcelo arriba: se asociará a su exención sin duplicarla.'),c,'hint');
 }

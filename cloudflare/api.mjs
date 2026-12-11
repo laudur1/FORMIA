@@ -156,14 +156,29 @@ async function route(d,a,b,req,url,ip,mail){const now=Date.now(), users=Object.v
  if(a==='retract_status'||a==='retract_request'){let p=d.payments.filter(p=>p.user_id===u.id&&p.payment_status==='approved').at(-1);let end=p?new Date(p.confirmed_at):new Date(0),n=0;while(n<5){end.setUTCDate(end.getUTCDate()+1);if(![0,6].includes(end.getUTCDay()))n++}let eligible=!!p&&!d.retracts.some(r=>r.reference===p.reference)&&now<=+end;if(a==='retract_status')return response({eligible,deadline:end.toISOString(),reference:p?.reference,paidAt:p?.confirmed_at,amount_cents:p?.amount_cents,currency:'USD'});if(!eligible||b.confirm!==true||own)return err(400,'Solicitud no disponible.');let r={id:randomUUID(),user_id:u.id,email:u.email,name:u.name,reference:p.reference,amount_cents:p.amount_cents,currency:'USD',paid_at:p.confirmed_at,requested_at:iso(),refund_due:iso(now+15*DAY),refund:'pendiente'};d.retracts.push(r);m.revoked_at=iso();u.blocked=true;revoke(d,u.id);mail.push([OWNER,'Solicitud de retracto',u.email+' · '+p.reference]);return response({...r,ok:true})}
  if(['atelier','projects','project','project_save','project_delete','backup_get','backup_save'].includes(a)){if(!own&&!st.access)return err(402,'Membresía activa requerida.');let ps=d.projects[u.id]||={};if(a==='atelier')return new Response(atelier,{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store'}});if(a==='projects')return response({projects:Object.values(ps).map(({id,name,updated_at})=>({id,name,updated_at}))});if(a==='project'){let id=url.searchParams.get('id'),p=Object.hasOwn(ps,id)?ps[id]:null;return p?response(p):err(404,'Proyecto no encontrado.')}if(a==='project_delete'){delete ps[b.id];return response({ok:true})}if(a==='project_save'){let id=b.id&&Object.hasOwn(ps,b.id)?b.id:randomUUID();ps[id]={id,name:String(b.name||'Sin nombre').slice(0,120),updated_at:iso(),data:b.data};return response({id})}if(a==='backup_get')return response({backup:d.backups[u.id]?.data||null});if(!b.data||b.data.version!==56||!Array.isArray(b.data.projects))return err(400,'Copia inválida.');d.backups[u.id]={data:b.data,savedAt:iso()};return response({ok:true})}
  if(!own)return err(403,'Solo la administradora.');
- if(a==='admin')return response({paymentExemptions:referralCodes(d).map(x=>{const t=users.find(v=>sha(v.email)===x.key),active=exemptions(d).some(v=>v.key===x.key);return {key:x.key,email:x.email||t?.email||null,registered:!!t,verified:t?.testerEmailVerified===true,access:active&&!!t&&member(d,t).testAccess===true,active,referralCode:x.code,referralCount:users.filter(v=>v.referralCode===x.code).length};}),members:users.filter(x=>x.email!==OWNER).map(x=>({...safeUser(d,x),sessions:Object.values(d.sessions).filter(s=>s.id===x.id).length})),payments:d.payments,payNotices:d.notices,retracts:d.retracts,activity:d.activity,sessions:Object.values(d.sessions).map(s=>({user_id:s.id,email:byId(s.id)?.email,expires_at:iso(s.until)})),orders:Object.values(d.ppOrders||{}),manualPay:manual(d),price:150,paymentConfigured:ppReady(),paymentMode:ppReady()?'live':null,paymentSetup:ppSetup(),emailSetup:{ready:!!(E.LDV_RESEND_KEY&&E.LDV_MAIL_FROM),from:E.LDV_MAIL_FROM,keyStored:!!E.LDV_RESEND_KEY,source:'environment'},security:{ownerEmail:OWNER,ownerId:u.id,ownerIdLocked:true,twoFactor:true},truncated:false});
+ if(a==='admin')return response({paymentExemptions:referralCodes(d).map(x=>{const t=users.find(v=>sha(v.email)===x.key),active=exemptions(d).some(v=>v.key===x.key);return {key:x.key,email:x.email||t?.email||null,registered:!!t,verified:t?.testerEmailVerified===true,access:active&&!!t&&member(d,t).testAccess===true,active,socialNetwork:x.socialNetwork||'',referralCode:x.code,referralCount:users.filter(v=>v.referralCode===x.code).length};}),members:users.filter(x=>x.email!==OWNER).map(x=>({...safeUser(d,x),sessions:Object.values(d.sessions).filter(s=>s.id===x.id).length})),payments:d.payments,payNotices:d.notices,retracts:d.retracts,activity:d.activity,sessions:Object.values(d.sessions).map(s=>({user_id:s.id,email:byId(s.id)?.email,expires_at:iso(s.until)})),orders:Object.values(d.ppOrders||{}),manualPay:manual(d),price:150,paymentConfigured:ppReady(),paymentMode:ppReady()?'live':null,paymentSetup:ppSetup(),emailSetup:{ready:!!(E.LDV_RESEND_KEY&&E.LDV_MAIL_FROM),from:E.LDV_MAIL_FROM,keyStored:!!E.LDV_RESEND_KEY,source:'environment'},security:{ownerEmail:OWNER,ownerId:u.id,ownerIdLocked:true,twoFactor:true},truncated:false});
  if(a==='exemption_add'){
   if(!validEmail(e)||e===OWNER)return err(400,'Correo inválido o reservado.');
+  if(b.socialNetwork!==undefined&&(typeof b.socialNetwork!=='string'||b.socialNetwork.length>300))return err(400,'Red social inválida.');
   const list=exemptions(d),key=sha(e),existing=list.find(x=>x.key===key),t=find(e);
-  if(existing){if(!existing.email)existing.email=e;referralCodes(d);return response({ok:true,alreadyExempt:true});}
-  list.push({key,email:e});referralCodes(d);
+  if(existing){
+   if(!existing.email)existing.email=e;
+   const entry=referralCodes(d).find(x=>x.key===key);
+   if(b.socialNetwork!==undefined)entry.socialNetwork=b.socialNetwork.trim();
+   return response({ok:true,alreadyExempt:true});
+  }
+  list.push({key,email:e});
+  const entry=referralCodes(d).find(x=>x.key===key);
+  if(b.socialNetwork!==undefined)entry.socialNetwork=b.socialNetwork.trim();
   record(d,u,'payment_exemption_added',e);
   if(t&&!t.testerEmailVerified&&!t.blocked&&!t.m?.suspended_at)sendTesterVerification(d,t,mail);
+  return response({ok:true});
+ }
+ if(a==='exemption_social'){
+  if(typeof b.socialNetwork!=='string'||b.socialNetwork.length>300)return err(400,'Red social inválida.');
+  const entry=referralCodes(d).find(x=>x.key===b.key);
+  if(!entry)return err(404,'Cuenta no encontrada.');
+  entry.socialNetwork=b.socialNetwork.trim();
   return response({ok:true});
  }
  if(a==='exemption_remove'){
