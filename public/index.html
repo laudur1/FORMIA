@@ -329,18 +329,21 @@ function adminExemptions(host,d){
  input.type='email';input.placeholder=T('User email','Correo electrónico del usuario');input.setAttribute('aria-label',input.placeholder);input.autocomplete='off';bar.append(input);
  const socialInput=document.createElement('input');
  socialInput.type='text';socialInput.maxLength=300;socialInput.placeholder=T('Social media (optional) · @username or link','Red social (opcional) · @usuario o enlace');socialInput.setAttribute('aria-label',T('Social media (optional)','Red social (opcional)'));socialInput.autocomplete='off';bar.append(socialInput);
+ const addScreens=document.createElement('input');addScreens.type='number';addScreens.min='1';addScreens.step='1';addScreens.placeholder=T('Screens (default 2)','Pantallas (2 por defecto)');addScreens.setAttribute('aria-label',T('Maximum screens','Máximo de pantallas'));bar.append(addScreens);
  let busy=false;
  async function add(){
   if(busy)return;const email=input.value.trim().toLowerCase();
+  const limit=addScreens.value===''?undefined:Number(addScreens.value);
+  if(addScreens.validity.badInput||(limit!==undefined&&(!Number.isSafeInteger(limit)||limit<1))){say(T('Enter a positive whole number of screens.','Introduce una cantidad entera y positiva de pantallas.'),true);return;}
   if(!email||!input.checkValidity()){say(T('Enter a valid email.','Introduce un correo válido.'),true);return;}
   busy=true;addBtn.disabled=true;
-  try{const r=await api('exemption_add',{email,...(socialInput.value.trim()?{socialNetwork:socialInput.value.trim()}:{})});await admin();say(r.emailWarning?T('Exemption saved. Verification email could not be sent; the user can request it again.','Exención guardada. No se pudo enviar la verificación; el usuario puede solicitarla nuevamente.'):r.alreadyExempt?T('Email is already authorized.','Este correo ya está autorizado.'):T('Exemption saved.','Cuenta exenta agregada correctamente.'));}finally{busy=false;addBtn.disabled=false;}
+  try{const r=await api('exemption_add',{email,...(socialInput.value.trim()?{socialNetwork:socialInput.value.trim()}:{}),...(limit!==undefined?{screenLimit:limit}:{})});await admin();say(r.emailWarning?T('Exemption saved. Verification email could not be sent; the user can request it again.','Exención guardada. No se pudo enviar la verificación; el usuario puede solicitarla nuevamente.'):r.alreadyExempt?T('Email is already authorized.','Este correo ya está autorizado.'):T('Exemption saved.','Cuenta exenta agregada correctamente.'));}finally{busy=false;addBtn.disabled=false;}
  }
  const addBtn=button(T('Add exempt account','Agregar cuenta exenta'),add);bar.append(addBtn);
- for(const field of [input,socialInput])field.addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();safe(add);}});
+ for(const field of [input,socialInput,addScreens])field.addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();safe(add);}});
  if(!entries.length){node('p',T('No exempt accounts.','No hay cuentas exentas de pago.'),c,'hint');return;}
  const t=node('table','',node('div','',c,'tablewrap'));
- table(t,[T('Email','Correo electrónico'),T('Social media','Red social'),T('Referral code','Código de referencia'),T('Referred users','Usuarios referidos'),T('Registration','Registro'),T('Access','Acceso'),T('Action','Acción')],entries.map(x=>{
+ table(t,[T('Email','Correo electrónico'),T('Social media','Red social'),T('Referral code','Código de referencia'),T('Referred users','Usuarios referidos'),T('Screens','Pantallas'),T('Registration','Registro'),T('Access','Acceso'),T('Action','Acción')],entries.map(x=>{
   const name=x.email||T('Previously authorized email (not yet identified)','Correo preautorizado (aún sin identificar)');
   const social=document.createElement('input');social.type='text';social.maxLength=300;social.value=x.socialNetwork||'';social.placeholder=T('@username or link','@usuario o enlace');social.setAttribute('aria-label',T('Social media for ','Red social de ')+name);
   async function saveNetwork(){
@@ -351,6 +354,19 @@ function adminExemptions(host,d){
   }
   const saveSocial=button(T('Save social media','Guardar red social'),saveNetwork);
   social.addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();safe(saveNetwork);}});
+  const screens=document.createElement('input');screens.type='number';screens.min='1';screens.step='1';screens.value=String(x.screenLimit||2);screens.setAttribute('aria-label',T('Maximum screens for ','Máximo de pantallas de ')+name);screens.disabled=x.active===false;
+  const screenBox=document.createElement('div');
+  node('small',T('In use: ','En uso: ')+(x.sessions||0)+' / '+(x.screenLimit||2),screenBox,'hint');
+  screenBox.append(screens);
+  const saveScreens=button(T('Save screens','Guardar pantallas'),async()=>{
+   if(busy||x.active===false)return;
+   const limit=Number(screens.value);
+   if(!Number.isSafeInteger(limit)||limit<1){say(T('Enter a positive whole number of screens.','Introduce una cantidad entera y positiva de pantallas.'),true);return;}
+   if(limit<(x.sessions||0)&&!await window.ask177(T('Reduce the limit? Excess sessions will be signed out.','¿Reducir el límite? Se cerrarán las sesiones que excedan la cantidad seleccionada.')))return;
+   busy=true;saveScreens.disabled=true;
+   try{await api('exemption_screens',{key:x.key,screenLimit:limit});await admin();say(T('Screen limit saved.','Límite de pantallas guardado.'));}finally{busy=false;saveScreens.disabled=false;}
+  });
+  saveScreens.disabled=x.active===false;screenBox.append(saveScreens);
   const actions=document.createElement('div');actions.className='bar';actions.append(saveSocial);
   const move=button(T('Move to paying user','Mover a usuario de pago'),async()=>{
    if(busy)return;
@@ -361,7 +377,7 @@ function adminExemptions(host,d){
   const codeBox=document.createElement('div');codeBox.className='bar';node('strong',x.referralCode||'—',codeBox);if(x.referralCode)codeBox.append(button(T('Copy','Copiar'),async()=>{await navigator.clipboard.writeText(x.referralCode);say(T('Code copied.','Código copiado.'));}));
   if(x.active===false){move.disabled=true;move.textContent=T('Paying user','Usuario de pago');}
   actions.append(move);
-  return [name,social,codeBox,String(x.referralCount||0),x.registered?T('Registered','Registrado'):T('Not registered','Sin registrar'),x.active===false?T('Exemption removed','Exención retirada'):x.access?T('Exempt — active','Exenta — activa'):x.verified?T('Exempt — no access currently','Exenta — sin acceso actual'):T('Exempt — pending verification','Exenta — pendiente de verificación'),actions];
+  return [name,social,codeBox,String(x.referralCount||0),screenBox,x.registered?T('Registered','Registrado'):T('Not registered','Sin registrar'),x.active===false?T('Exemption removed','Exención retirada'):x.access?T('Exempt — active','Exenta — activa'):x.verified?T('Exempt — no access currently','Exenta — sin acceso actual'):T('Exempt — pending verification','Exenta — pendiente de verificación'),actions];
  }));
  if(entries.some(x=>!x.email))node('p',T('For a previously authorized address not yet identified, enter its email above to associate it without creating a duplicate.','Para identificar un correo preautorizado sin nombre, introdúcelo arriba: se asociará a su exención sin duplicarla.'),c,'hint');
 }
@@ -418,7 +434,7 @@ function adminUsers(host,d){
  let c=card(host,T('Users and memberships','Usuarios y membresías')),tb=node('div','',c,'toolbar');
  let rows=()=>d.members.filter(u=>(!adminFilters.state||u.state===adminFilters.state)&&(!adminFilters.q||(u.name+' '+u.email).toLowerCase().includes(adminFilters.q.toLowerCase())));
  let list=node('div','',c,'tablewrap'),t=node('table','',list),info=node('small','',tb,'hint');
- let draw=()=>{let r=rows();info.textContent=r.length+' / '+d.members.length+T(' users',' usuarios');table(t,[T('Name','Nombre'),T('Email','Correo'),T('Status','Estado'),T('Registered','Registro'),T('Access until','Vence'),T('Screens','Pantallas'),T('Actions','Acciones')],r.map(u=>{let acts=document.createElement('div');acts.className='bar';acts.append(button(T('View','Ver'),()=>{adminUser=u.id;renderAdmin();$('adminHost').scrollIntoView({behavior:'smooth'})}));acts.append(u.suspended?button(T('Reactivate','Reactivar'),()=>setSuspended(u,false)):button(T('Suspend','Suspender'),()=>setSuspended(u,true)));if(u.sessions)acts.append(button(T('Close sessions','Cerrar sesiones'),async()=>{await api('revoke',{email:u.email});await admin();say(T('Sessions closed.','Sesiones cerradas.'))}));return [u.name||'—',u.email+(u.verified?'':T(' (unverified)',' (sin verificar)')),stateBadge(u.state),date(u.createdAt),date(u.validUntil),u.sessions+'/2',acts]}))};
+ let draw=()=>{let r=rows();info.textContent=r.length+' / '+d.members.length+T(' users',' usuarios');table(t,[T('Name','Nombre'),T('Email','Correo'),T('Status','Estado'),T('Registered','Registro'),T('Access until','Vence'),T('Screens','Pantallas'),T('Actions','Acciones')],r.map(u=>{let acts=document.createElement('div');acts.className='bar';acts.append(button(T('View','Ver'),()=>{adminUser=u.id;renderAdmin();$('adminHost').scrollIntoView({behavior:'smooth'})}));acts.append(u.suspended?button(T('Reactivate','Reactivar'),()=>setSuspended(u,false)):button(T('Suspend','Suspender'),()=>setSuspended(u,true)));if(u.sessions)acts.append(button(T('Close sessions','Cerrar sesiones'),async()=>{await api('revoke',{email:u.email});await admin();say(T('Sessions closed.','Sesiones cerradas.'))}));return [u.name||'—',u.email+(u.verified?'':T(' (unverified)',' (sin verificar)')),stateBadge(u.state),date(u.createdAt),date(u.validUntil),u.sessions+'/'+(u.screenLimit||2),acts]}))};
  input(tb,{placeholder:T('Search name or email','Buscar nombre o correo'),value:adminFilters.q},v=>{adminFilters.q=v;draw()});
  select(tb,[['',T('All statuses','Todos los estados')],['active',stateLabel('active')],['pending',stateLabel('pending')],['expired',stateLabel('expired')],['cancelled',stateLabel('cancelled')],['suspended',stateLabel('suspended')]],adminFilters.state,v=>{adminFilters.state=v;draw()});
  tb.append(button(T('Export CSV','Exportar CSV'),()=>downloadCSV('FORM-LDV-usuarios.csv',[[T('Name','Nombre'),T('Email','Correo'),T('Verified','Verificado'),T('Status','Estado'),T('Registered','Registro'),T('Start','Inicio'),T('Access until','Vence'),T('Cancelled','Cancelada')],...rows().map(u=>[u.name,u.email,u.verified?'sí':'no',stateLabel(u.state),u.createdAt,u.startedAt,u.validUntil,u.cancelledAt||''])])));
@@ -439,7 +455,7 @@ function adminSuspended(host,d){
 }
 async function setSuspended(u,on){if(on&&!confirm(T('Suspend '+u.email+'? They will lose access immediately and their sessions will be closed.','¿Suspender a '+u.email+'? Perderá el acceso de inmediato y se cerrarán sus sesiones.')))return;await api(on?'suspend':'reactivate',{userId:u.id});await admin();say(on?T('User suspended.','Usuario suspendido.'):T('User reactivated.','Usuario reactivado.'))}
 function userDetail(host,d,u){let c=node('div','',host,'card detail');let h=node('div','',c,'subhead');let hh=node('div','',h);node('div',T('User detail','Detalle del usuario'),hh,'eyebrow');node('h2',u.name||u.email,hh);h.append(button(T('Close','Cerrar'),()=>{adminUser='';renderAdmin()}));
- let g=node('div','',c,'facts');for(let [k,v] of [[T('Email','Correo'),u.email],[T('Email verified','Correo verificado'),u.verified?T('Yes','Sí'):T('No','No')],[T('Registered','Registro'),date(u.createdAt)],[T('Last sign-in','Último ingreso'),date(u.lastSignIn)],[T('Membership start','Inicio de membresía'),date(u.startedAt)],[T('Access until','Vence'),date(u.validUntil)],[T('Renewal','Renovación'),u.cancelledAt?T('Cancelled by the user','Cancelada por el usuario'):T('Manual','Manual')],[T('Screens in use','Pantallas en uso'),u.sessions+'/2']]){let f=node('div','',g);node('small',k,f);node('div',v,f)}
+ let g=node('div','',c,'facts');for(let [k,v] of [[T('Email','Correo'),u.email],[T('Email verified','Correo verificado'),u.verified?T('Yes','Sí'):T('No','No')],[T('Registered','Registro'),date(u.createdAt)],[T('Last sign-in','Último ingreso'),date(u.lastSignIn)],[T('Membership start','Inicio de membresía'),date(u.startedAt)],[T('Access until','Vence'),date(u.validUntil)],[T('Renewal','Renovación'),u.cancelledAt?T('Cancelled by the user','Cancelada por el usuario'):T('Manual','Manual')],[T('Screens in use','Pantallas en uso'),u.sessions+'/'+(u.screenLimit||2)]]){let f=node('div','',g);node('small',k,f);node('div',v,f)}
  let st=node('div','',g);node('small',T('Status','Estado'),st);st.append(stateBadge(u.state));
  let acts=node('div','',c,'bar');acts.append(u.suspended?button(T('Reactivate user','Reactivar usuario'),()=>setSuspended(u,false)):button(T('Suspend user','Suspender usuario'),()=>setSuspended(u,true)));
  node('h3',T('Payments','Pagos'),c);let pt=node('table','',node('div','',c,'tablewrap'));let ps=d.payments.filter(p=>p.user_id===u.id||p.email===u.email);if(ps.length)table(pt,paymentHeads(),ps.map(p=>[p.reference,date(p.confirmed_at),money(p.amount_cents),payLabel(p.payment_status)]));else node('p',T('No payments yet.','Aún no tiene pagos.'),c,'hint');
