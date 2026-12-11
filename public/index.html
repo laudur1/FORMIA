@@ -325,7 +325,8 @@ function adminExemptions(host,d){
  const c=card(host,T('Payment exemptions','Cuentas exentas de pago')),entries=d.paymentExemptions||[];
  node('p',T('Manage accounts authorized to access without paying.','Gestiona las cuentas autorizadas para acceder sin pagar.'),c,'hint');
  node('h3',T('Authorized accounts: ','Cuentas autorizadas: ')+entries.filter(x=>x.active!==false).length,c);node('h3',T('Total referred users: ','Total de usuarios referidos: ')+entries.reduce((n,x)=>n+(x.referralCount||0),0),c);
- const bar=node('div','',c,'bar'),input=document.createElement('input');
+ c.classList.add('exemptions-admin');
+ const bar=node('div','',c,'bar exemptions-form'),input=document.createElement('input');
  input.type='email';input.placeholder=T('User email','Correo electrónico del usuario');input.setAttribute('aria-label',input.placeholder);input.autocomplete='off';bar.append(input);
  const socialInput=document.createElement('input');
  socialInput.type='text';socialInput.maxLength=300;socialInput.placeholder=T('Social media (optional) · @username or link','Red social (opcional) · @usuario o enlace');socialInput.setAttribute('aria-label',T('Social media (optional)','Red social (opcional)'));socialInput.autocomplete='off';bar.append(socialInput);
@@ -336,43 +337,49 @@ function adminExemptions(host,d){
   const limit=addScreens.value===''?undefined:Number(addScreens.value);
   if(addScreens.validity.badInput||(limit!==undefined&&(!Number.isSafeInteger(limit)||limit<1))){say(T('Enter a positive whole number of screens.','Introduce una cantidad entera y positiva de pantallas.'),true);return;}
   if(!email||!input.checkValidity()){say(T('Enter a valid email.','Introduce un correo válido.'),true);return;}
+  const socialNetwork=socialInput.value.trim();
   busy=true;addBtn.disabled=true;
-  try{const r=await api('exemption_add',{email,...(socialInput.value.trim()?{socialNetwork:socialInput.value.trim()}:{}),...(limit!==undefined?{screenLimit:limit}:{})});await admin();say(r.emailWarning?T('Exemption saved. Verification email could not be sent; the user can request it again.','Exención guardada. No se pudo enviar la verificación; el usuario puede solicitarla nuevamente.'):r.alreadyExempt?T('Email is already authorized.','Este correo ya está autorizado.'):T('Exemption saved.','Cuenta exenta agregada correctamente.'));}finally{busy=false;addBtn.disabled=false;}
+  try{
+   if(!await window.ask177(T('Confirm exemption changes for ','¿Confirmar cambios de exención para ')+email+'? '+T('If the screen limit is reduced, excess sessions will be closed.','Si se reduce el límite de pantallas, se cerrarán las sesiones excedentes.')))return;
+   const r=await api('exemption_add',{email,...(socialNetwork?{socialNetwork}:{}),...(limit!==undefined?{screenLimit:limit}:{})});await admin();say(r.emailWarning?T('Exemption saved. Verification email could not be sent; the user can request it again.','Exención guardada. No se pudo enviar la verificación; el usuario puede solicitarla nuevamente.'):r.alreadyExempt?T('Email is already authorized.','Este correo ya está autorizado.'):T('Exemption saved.','Cuenta exenta agregada correctamente.'));}finally{busy=false;addBtn.disabled=false;}
  }
  const addBtn=button(T('Add exempt account','Agregar cuenta exenta'),add);bar.append(addBtn);
  for(const field of [input,socialInput,addScreens])field.addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();safe(add);}});
  if(!entries.length){node('p',T('No exempt accounts.','No hay cuentas exentas de pago.'),c,'hint');return;}
- const t=node('table','',node('div','',c,'tablewrap'));
+ const t=node('table','',node('div','',c,'tablewrap exemptions-tablewrap'),'exemptions-table');
  table(t,[T('Email','Correo electrónico'),T('Social media','Red social'),T('Referral code','Código de referencia'),T('Referred users','Usuarios referidos'),T('Screens','Pantallas'),T('Registration','Registro'),T('Access','Acceso'),T('Action','Acción')],entries.map(x=>{
   const name=x.email||T('Previously authorized email (not yet identified)','Correo preautorizado (aún sin identificar)');
   const social=document.createElement('input');social.type='text';social.maxLength=300;social.value=x.socialNetwork||'';social.placeholder=T('@username or link','@usuario o enlace');social.setAttribute('aria-label',T('Social media for ','Red social de ')+name);
-  async function saveNetwork(){
-   if(busy)return;
-   const value=social.value.trim();
-   busy=true;saveSocial.disabled=true;social.disabled=true;
-   try{await api('exemption_social',{key:x.key,socialNetwork:value});x.socialNetwork=value;social.value=value;say(T('Social media saved.','Red social guardada.'));}finally{busy=false;saveSocial.disabled=false;social.disabled=false;}
-  }
-  const saveSocial=button(T('Save social media','Guardar red social'),saveNetwork);
-  social.addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();safe(saveNetwork);}});
   const screens=document.createElement('input');screens.type='number';screens.min='1';screens.step='1';screens.value=String(x.screenLimit||2);screens.setAttribute('aria-label',T('Maximum screens for ','Máximo de pantallas de ')+name);screens.disabled=x.active===false;
-  const screenBox=document.createElement('div');
-  node('small',T('In use: ','En uso: ')+(x.sessions||0)+' / '+(x.screenLimit||2),screenBox,'hint');
+  const screenBox=document.createElement('div');screenBox.className='exemptions-screen';
+  const usage=node('small',T('In use: ','En uso: ')+(x.sessions||0)+' / '+(x.screenLimit||2),screenBox,'hint');
   screenBox.append(screens);
-  const saveScreens=button(T('Save screens','Guardar pantallas'),async()=>{
-   if(busy||x.active===false)return;
-   const limit=Number(screens.value);
-   if(!Number.isSafeInteger(limit)||limit<1){say(T('Enter a positive whole number of screens.','Introduce una cantidad entera y positiva de pantallas.'),true);return;}
-   if(limit<(x.sessions||0)&&!await window.ask177(T('Reduce the limit? Excess sessions will be signed out.','¿Reducir el límite? Se cerrarán las sesiones que excedan la cantidad seleccionada.')))return;
-   busy=true;saveScreens.disabled=true;
-   try{await api('exemption_screens',{key:x.key,screenLimit:limit});await admin();say(T('Screen limit saved.','Límite de pantallas guardado.'));}finally{busy=false;saveScreens.disabled=false;}
-  });
-  saveScreens.disabled=x.active===false;screenBox.append(saveScreens);
-  const actions=document.createElement('div');actions.className='bar';actions.append(saveSocial);
+  const actions=document.createElement('div');actions.className='bar exemptions-actions';
+  const saved=node('small','',actions,'hint');
+  async function confirmChanges(){
+   if(busy)return;
+   const value=social.value.trim(),limit=Number(screens.value);
+   if(x.active!==false&&(screens.validity.badInput||!Number.isSafeInteger(limit)||limit<1)){say(T('Enter a positive whole number of screens.','Introduce una cantidad entera y positiva de pantallas.'),true);return;}
+   const changedScreens=x.active!==false&&limit!==(x.screenLimit||2);
+   if(value===(x.socialNetwork||'')&&!changedScreens){saved.textContent=T('No pending changes.','Sin cambios pendientes.');return;}
+   const details=T('Social media: ','Red social: ')+(value||'—')+(changedScreens?' · '+T('Maximum screens: ','Máximo de pantallas: ')+limit:'');
+   busy=true;save.disabled=true;social.disabled=true;screens.disabled=true;
+   try{
+    if(!await window.ask177(T('Confirm changes for ','¿Confirmar cambios para ')+name+'? '+details+(changedScreens?' · '+T('Excess sessions will be closed if needed.','Se cerrarán las sesiones excedentes si es necesario.') : '')))return;
+    const r=await api('exemption_update',{key:x.key,socialNetwork:value,...(changedScreens?{screenLimit:limit}:{})});
+    x.socialNetwork=r.socialNetwork;x.screenLimit=r.screenLimit;x.sessions=r.sessions;
+    social.value=r.socialNetwork;screens.value=String(r.screenLimit);usage.textContent=T('In use: ','En uso: ')+r.sessions+' / '+r.screenLimit;
+    saved.textContent=T('Changes saved.','Cambios guardados.');say(T('Changes saved.','Cambios guardados.'));
+   }finally{busy=false;save.disabled=false;social.disabled=false;screens.disabled=x.active===false;}
+  }
+  const save=button(T('Confirm changes','Confirmar cambios'),confirmChanges);save.className='primary';actions.append(save);
+  for(const field of [social,screens])field.addEventListener('input',()=>{saved.textContent=T('Pending changes','Cambios pendientes');});
   const move=button(T('Move to paying user','Mover a usuario de pago'),async()=>{
    if(busy)return;
-   if(!await window.ask177(T('Remove payment exemption for ','¿Retirar la exención de pago de ')+name+'? '+T('The account and projects will be kept. An existing paid membership remains valid.','Se conservarán la cuenta y sus proyectos. Una membresía pagada vigente seguirá siendo válida.')))return;
    busy=true;move.disabled=true;
-   try{const r=await api('exemption_remove',{key:x.key});await admin();say(r.paidAccess?T('Exemption removed; paid membership remains active.','Exención retirada; la membresía pagada sigue activa.'):T('Exemption removed. The account now requires payment.','Exención retirada. La cuenta ahora requiere pago.'));}finally{busy=false;move.disabled=false;}
+   try{
+    if(!await window.ask177(T('Remove payment exemption for ','¿Retirar la exención de pago de ')+name+'? '+T('The account and projects will be kept. An existing paid membership remains valid.','Se conservarán la cuenta y sus proyectos. Una membresía pagada vigente seguirá siendo válida.')))return;
+    const r=await api('exemption_remove',{key:x.key});await admin();say(r.paidAccess?T('Exemption removed; paid membership remains active.','Exención retirada; la membresía pagada sigue activa.'):T('Exemption removed. The account now requires payment.','Exención retirada. La cuenta ahora requiere pago.'));}finally{busy=false;move.disabled=false;}
   });
   const codeBox=document.createElement('div');codeBox.className='bar';node('strong',x.referralCode||'—',codeBox);if(x.referralCode)codeBox.append(button(T('Copy','Copiar'),async()=>{await navigator.clipboard.writeText(x.referralCode);say(T('Code copied.','Código copiado.'));}));
   if(x.active===false){move.disabled=true;move.textContent=T('Paying user','Usuario de pago');}

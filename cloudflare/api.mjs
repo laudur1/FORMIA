@@ -184,6 +184,18 @@ async function route(d,a,b,req,url,ip,mail){const now=Date.now(), users=Object.v
   if(t&&!t.testerEmailVerified&&!t.blocked&&!t.m?.suspended_at)sendTesterVerification(d,t,mail);
   return response({ok:true});
  }
+ if(a==='exemption_update'){
+  if(typeof b.socialNetwork!=='string'||b.socialNetwork.length>300)return err(400,'Red social inválida.');
+  if(b.screenLimit!==undefined&&!validScreenLimit(b.screenLimit))return err(400,'Cantidad de pantallas inválida.');
+  const entry=referralCodes(d).find(x=>x.key===b.key);
+  if(!entry)return err(404,'Cuenta no encontrada.');
+  const exemption=exemptions(d).find(x=>x.key===entry.key);
+  if(b.screenLimit!==undefined&&!exemption)return err(404,'Exención no encontrada.');
+  const t=users.find(v=>sha(v.email)===entry.key);
+  entry.socialNetwork=b.socialNetwork.trim();
+  if(b.screenLimit!==undefined){exemption.screenLimit=b.screenLimit;if(t)trimScreens(d,t,b.screenLimit);}
+  return response({ok:true,socialNetwork:entry.socialNetwork,screenLimit:exemptScreenLimit(exemption),sessions:t?Object.values(d.sessions).filter(s=>s.id===t.id).length:0});
+ }
  if(a==='exemption_screens'){
   if(!validScreenLimit(b.screenLimit))return err(400,'Cantidad de pantallas inválida.');
   const entry=exemptions(d).find(x=>x.key===b.key);
