@@ -1,0 +1,145 @@
+@media screen {
+  :root {
+    color-scheme: dark;
+    --ldv-night: #06172b;
+    --ldv-panel: #0b223b;
+    --ldv-field: #112d49;
+    --ldv-line: #3a6481;
+    --ldv-ink: #eef7ff;
+    --ldv-muted: #b2cadc;
+    --ldv-cyan: #51e4ff;
+    --ldv-focus: #8aebff;
+    --paper: var(--ldv-night);
+    --cream: var(--ldv-night);
+    --sand: var(--ldv-panel);
+    --sage: var(--ldv-field);
+    --ink: var(--ldv-ink);
+    --muted: var(--ldv-muted);
+    --line: var(--ldv-line);
+    --accent: var(--ldv-cyan);
+  }
+
+  body {
+    color: var(--ldv-ink);
+    background: var(--ldv-night);
+    accent-color: var(--ldv-cyan);
+    scrollbar-color: var(--ldv-line) var(--ldv-night);
+  }
+
+  body > header, #app > header, #app > #compactbar, #app > #tabs,
+  #workspaceTabs, #precisionBar, .boardtop, #app > footer,
+  #marker142 header, #marker142 footer, #grading63Panel .g63-head,
+  #grading62Panel .g62-head, #tpl135 .th, #tpl135 .tt,
+  #patternShelf62 .ps62-head, #industrial127 .ihead,
+  #industrialVerify134 .vh {
+    background: linear-gradient(110deg, #123858, #081c35 65%) !important;
+    color: var(--ldv-ink) !important;
+    border-color: var(--ldv-line) !important;
+  }
+
+  body > header .logo, body > header h1, #app .brand h1,
+  #precisionBar output, #precisionBar strong {
+    color: var(--ldv-cyan);
+  }
+
+  #auth, #setup, .intro, .card, .cloud, .note, details.diag, dialog,
+  #adminHost .metricbox, #adminHost th, #referralBlock, #demoPanel,
+  #mailView .mv, #ppOverlay .pp, .studio, .tools, .board,
+  .panel, .panel summary, .production, .future, .pAI, .suggestion,
+  #app > .quick.drawer-open, #app > #tabs.drawer-open,
+  .studio > .panels.drawer-open, .studio > .production.drawer-open,
+  #workspaceSettings, #guideResults, #guidePanel, #floatingDimensions,
+  #dimensionHandle, #v52FileMenu, #patternShelf62, #patternShelf62 .ps62-card,
+  .grade62-chooser, .g63-chooser, #grading62Panel, #grading63Panel,
+  #grading63Panel .g63-tableBox, #grading63Panel .g63-preview,
+  #grading63Panel .g63-table th, #grading62Panel .g62-table th,
+  #marker142, #marker142 aside, #industrial127, #industrialVerify134,
+  #tpl135, #tpl135 .tl, #tpl135 .tr, #tpl135 .tc {
+    color: var(--ldv-ink) !important;
+    background: var(--ldv-panel) !important;
+    border-color: var(--ldv-line) !important;
+  }
+
+  :is(#auth, #setup, .card, #grading63Panel, #marker142, #tpl135, dialog) {
+    box-shadow: 0 0 0 1px #4ccfff29, 0 5px 22px #0005;
+  }
+
+  #access, #subscribe, #account, #adminHost, #app {
+    color: var(--ldv-ink);
+  }
+
+  :is(body:not(:has(> #app)), #app, #marker142, #grading62Panel,
+      #grading63Panel, #tpl135, #industrial127, #industrialVerify134,
+      dialog, #v52FileMenu, #guidePanel, #guideResults, #floatingDimensions,
+      .g63-chooser, .grade62-chooser)
+    :is(button, input:not([type="color"]):not([type="checkbox"]):not([type="range"]),
+      select, textarea, a.primary) {
+    background-color: var(--ldv-field) !important;
+    color: var(--ldv-ink) !important;
+    border-color: var(--ldv-line) !important;
+  }
+
+  :is(body:not(:has(> #app)), #app, #marker142, #grading62Panel,
+      #grading63Panel, #tpl135, #industrial127, #industrialVerify134, dialog)
+    :is(button.primary, a.primary, button.active, button[aria-expanded="true"],
+      button[aria-selected="true"], #submit, #pay):not(:disabled) {
+    background: var(--ldv-cyan) !important;
+    color: var(--ldv-night) !important;
+    border-color: var(--ldv-cyan) !important;
+  }
+
+  button:not(:disabled):hover, a.primary:hover, input:hover, select:hover {
+    border-color: var(--ldv-cyan) !important;
+  }
+
+  :is(button, a, input, select, textarea, summary):focus-visible {
+    outline: 2px solid var(--ldv-focus);
+    outline-offset: -2px;
+  }
+
+  input::placeholder, textarea::placeholder { color: var(--ldv-muted); }
+  #message, .msg, .metricbox.accent, .metricbox.ok, .steps li,
+  .steps li.done, .steps li.now, .badge, .copyrow code {
+    background: var(--ldv-field);
+    color: var(--ldv-ink);
+    border-color: var(--ldv-line);
+  }
+  .msg.bad, .error { background: #4c2336; color: #ffd2dc; }
+  .badge.ok { background: #11463f; color: #aaf6dc; }
+  .badge.wait, .badge.warn, .note.warn { background: #4a381f !important; color: #ffe2a5 !important; }
+  .badge.bad { background: #4c2336; color: #ffd2dc; }
+  .badge.muted { background: var(--ldv-field); color: var(--ldv-muted); }
+  #phone177, #f175dialog, #f175entrybar {
+    background: var(--ldv-panel) !important;
+    color: var(--ldv-ink) !important;
+    border-color: var(--ldv-line) !important;
+  }
+
+  a:not(.primary), #registerLink { color: var(--ldv-cyan); }
+  .hint, .eyebrow, .facts small, #guideResults small,
+  #v52FileMenu small, #patternShelf62 .ps62-empty, .production small {
+    color: var(--ldv-muted) !important;
+  }
+
+  #adminHost :is(td, th), #account :is(td, th) { border-color: var(--ldv-line); }
+  #adminHost :is(h2, h3), #account h3 { color: var(--ldv-ink); }
+  #app .tools button, #app .menu button, #app .worktab { border-color: var(--ldv-line); }
+  #workspaceTabList .worktab { background: var(--ldv-field); }
+  #workspaceTabList .worktab.active { border-color: var(--ldv-cyan); }
+  #boardScrollX, #boardScrollY, #boardScrollCorner {
+    background: var(--ldv-night);
+    scrollbar-color: var(--ldv-line) var(--ldv-night);
+  }
+  #boardScrollX::-webkit-scrollbar-track,
+  #boardScrollY::-webkit-scrollbar-track { background: var(--ldv-night); }
+  #boardScrollX::-webkit-scrollbar-thumb,
+  #boardScrollY::-webkit-scrollbar-thumb { background: var(--ldv-line); }
+
+  #marker142 .m142canvas, #grading63Panel .g63-previewCanvas {
+    background: var(--ldv-night);
+    border-color: var(--ldv-line);
+  }
+
+  #tpl135 .tp { color-scheme: light; color: #182330; }
+  #sheetPreview, #tech47Canvas { color-scheme: light; }
+}
