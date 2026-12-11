@@ -315,10 +315,39 @@ const whoLabel=id=>id?(userOf(id)?.email||(id===adminData?.ownerId?T('Owner','Ad
 async function admin(){let d=await api('admin');if(!me?.owner)throw Error('Forbidden');adminData=d;adminData.ownerId=me.userId||'';screen('adminHost');renderAdmin()}
 function renderAdmin(){let d=adminData,host=$('adminHost');host.replaceChildren();
  let head=node('div','',host,'subhead');let ht=node('div','',head);node('div',T('Private · only you can access this panel','Privado · solo tú tienes acceso a este panel'),ht,'eyebrow');node('h2',T('Administrator panel','Panel de administradora'),ht);let hb=node('div','',head,'bar');node('small',T('Updated ','Actualizado ')+new Date().toLocaleTimeString(es?'es-CO':'en-US',{hour:'2-digit',minute:'2-digit'}),hb);hb.append(button('⤓ Informe de ingresos',rep177Open),button(T('Refresh','Actualizar'),admin));
- let tabs=node('div','',host,'tabs');for(let [k,label] of [['summary',T('Overview','Resumen')],['users',T('Users','Usuarios')],['payments',T('Payments','Pagos')],['activity',T('Activity','Movimientos')],['setup',T('Payment setup','Configuración de pagos')],['retracts','Retractos'+((adminData?.retracts||[]).filter(r=>r.refund!=='reembolsado').length?' ('+(adminData.retracts.filter(r=>r.refund!=='reembolsado').length)+')':'')],['security',T('Security','Seguridad')],['nexo','NEXO']]){let b=button(label,()=>{adminTab=k;adminUser='';renderAdmin()});if(k===adminTab)b.className='active';tabs.append(b)}
- let body=node('div','',host);{let r=({summary:adminSummary,users:adminUsers,payments:adminPayments,activity:adminActivity,setup:adminSetup,security:adminSecurity,retracts:adminRetracts177,nexo:adminNexo172})[adminTab](body,d);if(r?.catch)r.catch(e=>say(e.message,true))}
+ let tabs=node('div','',host,'tabs');for(let [k,label] of [['summary',T('Overview','Resumen')],['users',T('Users','Usuarios')],['exemptions',T('Payment exemptions','Cuentas exentas de pago')],['payments',T('Payments','Pagos')],['activity',T('Activity','Movimientos')],['setup',T('Payment setup','Configuración de pagos')],['retracts','Retractos'+((adminData?.retracts||[]).filter(r=>r.refund!=='reembolsado').length?' ('+(adminData.retracts.filter(r=>r.refund!=='reembolsado').length)+')':'')],['security',T('Security','Seguridad')],['nexo','NEXO']]){let b=button(label,()=>{adminTab=k;adminUser='';renderAdmin()});if(k===adminTab)b.className='active';tabs.append(b)}
+ let body=node('div','',host);{let r=({summary:adminSummary,users:adminUsers,exemptions:adminExemptions,payments:adminPayments,activity:adminActivity,setup:adminSetup,security:adminSecurity,retracts:adminRetracts177,nexo:adminNexo172})[adminTab](body,d);if(r?.catch)r.catch(e=>say(e.message,true))}
  if(d.truncated)node('p',T('Results limited to the latest records.','Resultados limitados a los registros más recientes.'),host,'note')}
 
+function adminExemptions(host,d){
+ const c=card(host,T('Payment exemptions','Cuentas exentas de pago')),entries=d.paymentExemptions||[];
+ node('p',T('Manage accounts authorized to access without paying.','Gestiona las cuentas autorizadas para acceder sin pagar.'),c,'hint');
+ node('h3',T('Authorized accounts: ','Cuentas autorizadas: ')+entries.length,c);
+ const bar=node('div','',c,'bar'),input=document.createElement('input');
+ input.type='email';input.placeholder=T('User email','Correo electrónico del usuario');input.setAttribute('aria-label',input.placeholder);input.autocomplete='off';bar.append(input);
+ let busy=false;
+ async function add(){
+  if(busy)return;const email=input.value.trim().toLowerCase();
+  if(!email||!input.checkValidity()){say(T('Enter a valid email.','Introduce un correo válido.'),true);return;}
+  busy=true;addBtn.disabled=true;
+  try{const r=await api('exemption_add',{email});await admin();say(r.emailWarning?T('Exemption saved. Verification email could not be sent; the user can request it again.','Exención guardada. No se pudo enviar la verificación; el usuario puede solicitarla nuevamente.'):r.alreadyExempt?T('Email is already authorized.','Este correo ya está autorizado.'):T('Exemption saved.','Cuenta exenta agregada correctamente.'));}finally{busy=false;addBtn.disabled=false;}
+ }
+ const addBtn=button(T('Add exempt account','Agregar cuenta exenta'),add);bar.append(addBtn);
+ input.addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();safe(add);}});
+ if(!entries.length){node('p',T('No exempt accounts.','No hay cuentas exentas de pago.'),c,'hint');return;}
+ const t=node('table','',c);
+ table(t,[T('Email','Correo electrónico'),T('Registration','Registro'),T('Access','Acceso'),T('Action','Acción')],entries.map(x=>{
+  const name=x.email||T('Previously authorized email (not yet identified)','Correo preautorizado (aún sin identificar)');
+  const move=button(T('Move to paying user','Mover a usuario de pago'),async()=>{
+   if(busy)return;
+   if(!await window.ask177(T('Remove payment exemption for ','¿Retirar la exención de pago de ')+name+'? '+T('The account and projects will be kept. An existing paid membership remains valid.','Se conservarán la cuenta y sus proyectos. Una membresía pagada vigente seguirá siendo válida.')))return;
+   busy=true;move.disabled=true;
+   try{const r=await api('exemption_remove',{key:x.key});await admin();say(r.paidAccess?T('Exemption removed; paid membership remains active.','Exención retirada; la membresía pagada sigue activa.'):T('Exemption removed. The account now requires payment.','Exención retirada. La cuenta ahora requiere pago.'));}finally{busy=false;move.disabled=false;}
+  });
+  return [name,x.registered?T('Registered','Registrado'):T('Not registered','Sin registrar'),x.access?T('Exempt — active','Exenta — activa'):x.verified?T('Exempt — no access currently','Exenta — sin acceso actual'):T('Exempt — pending verification','Exenta — pendiente de verificación'),move];
+ }));
+ if(entries.some(x=>!x.email))node('p',T('For a previously authorized address not yet identified, enter its email above to associate it without creating a duplicate.','Para identificar un correo preautorizado sin nombre, introdúcelo arriba: se asociará a su exención sin duplicarla.'),c,'hint');
+}
 function adminNexo172(host){
  if(!me?.owner)return;
  const c=card(host,'NEXO · Espacio privado de administradora');
