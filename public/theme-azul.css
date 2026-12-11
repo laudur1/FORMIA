@@ -142,4 +142,70 @@
 
   #tpl135 .tp { color-scheme: light; color: #182330; }
   #sheetPreview, #tech47Canvas { color-scheme: light; }
+
+  #tech47Dialog :is(#tech145Header, #tech143Menus, #tech146Ribbon,
+      #tech143Left, #tech146Right, #tech145Foot, #tech145PageTools,
+      #tech143Menus details > div, .t146tabs, .t149group, .t149table),
+  #industrial127 :is(.itop, .itabs, .ifoot, .istat) {
+    background: var(--ldv-panel) !important;
+    color: var(--ldv-ink) !important;
+    border-color: var(--ldv-line) !important;
+  }
+
+  #tech47Dialog :is(#tech143Workspace, #tech145Stage, #tech51Viewport) {
+    background: var(--ldv-night) !important;
+    color: var(--ldv-ink);
+    border-color: var(--ldv-line) !important;
+  }
+
+  #tech47Dialog :is(#tech145Meta .tag, #tech143Menus summary, #tech143Library,
+      #tech47Native, #tech47Block, #tech145Help, .t146rule),
+  #industrial127 :is(h3, th), #industrialVerify134 :is(h3, tr.active) {
+    background: var(--ldv-field) !important;
+    color: var(--ldv-ink) !important;
+    border-color: var(--ldv-line) !important;
+  }
+
+  #tech47Dialog :is(#tech145Tabbar .tab, #tech47Save),
+  #tech47Dialog #tech143Menus details[open] summary {
+    background: var(--ldv-cyan) !important;
+    color: var(--ldv-night) !important;
+    border-color: var(--ldv-cyan) !important;
+  }
+
+  #tech47Dialog :is(#tech145Brand, #tech145Brand .logo, #tech145Meta .saved) {
+    color: var(--ldv-cyan) !important;
+  }
+
+  #tech47Dialog :is(#tech47Status, #tech145Meta, small, .t149group label) {
+    color: var(--ldv-muted);
+  }
+
+  #tech47Dialog #tech146Ribbon svg { stroke: currentColor !important; }
+
+  #industrial127 .ibody :is(div, section, details)[style*="rgb(238, 238, 227)"],
+  #industrial127 .ibody :is(div, section, details)[style*="rgb(225, 230, 214)"],
+  #industrial127 .ibody :is(div, section, details)[style*="rgb(244, 245, 237)"] {
+    background: var(--ldv-field) !important;
+    color: var(--ldv-ink);
+    border-color: var(--ldv-line) !important;
+  }
+
+  #industrial127 .ibody :is([style*="rgb(119, 119, 119)"], [style*="color: #777"]) {
+    color: var(--ldv-muted) !important;
+  }
+
+  #industrial127 .ibody :is([style*="rgb(170, 51, 51)"], [style*="rgb(162, 52, 45)"]) {
+    color: #ffb1b9 !important;
+  }
+
+  #industrial127 .ibody :is([style*="rgb(152, 100, 0)"], [style*="rgb(182, 92, 0)"]) {
+    color: #ffda92 !important;
+  }
+
+  #industrial127 .ibody [style*="rgb(66, 107, 56)"] {
+    color: #a1efc3 !important;
+  }
+
+  #tech47Dialog #tech47Canvas { background: #fff; }
 }

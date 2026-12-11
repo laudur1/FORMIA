@@ -317,8 +317,8 @@ const whoLabel=id=>id?(userOf(id)?.email||(id===adminData?.ownerId?T('Owner','Ad
 async function admin(){let d=await api('admin');if(!me?.owner)throw Error('Forbidden');adminData=d;adminData.ownerId=me.userId||'';screen('adminHost');renderAdmin()}
 function renderAdmin(){let d=adminData,host=$('adminHost');host.replaceChildren();
  let head=node('div','',host,'subhead');let ht=node('div','',head);node('div',T('Private · only you can access this panel','Privado · solo tú tienes acceso a este panel'),ht,'eyebrow');node('h2',T('Administrator panel','Panel de administradora'),ht);let hb=node('div','',head,'bar');node('small',T('Updated ','Actualizado ')+new Date().toLocaleTimeString(es?'es-CO':'en-US',{hour:'2-digit',minute:'2-digit'}),hb);hb.append(button('⤓ Informe de ingresos',rep177Open),button(T('Refresh','Actualizar'),admin));
- let tabs=node('div','',host,'tabs');for(let [k,label] of [['summary',T('Overview','Resumen')],['users',T('Users','Usuarios')],['exemptions',T('Payment exemptions','Cuentas exentas de pago')],['payments',T('Payments','Pagos')],['activity',T('Activity','Movimientos')],['setup',T('Payment setup','Configuración de pagos')],['retracts','Retractos'+((adminData?.retracts||[]).filter(r=>r.refund!=='reembolsado').length?' ('+(adminData.retracts.filter(r=>r.refund!=='reembolsado').length)+')':'')],['security',T('Security','Seguridad')],['nexo','NEXO']]){let b=button(label,()=>{adminTab=k;adminUser='';renderAdmin()});if(k===adminTab)b.className='active';tabs.append(b)}
- let body=node('div','',host);{let r=({summary:adminSummary,users:adminUsers,exemptions:adminExemptions,payments:adminPayments,activity:adminActivity,setup:adminSetup,security:adminSecurity,retracts:adminRetracts177,nexo:adminNexo172})[adminTab](body,d);if(r?.catch)r.catch(e=>say(e.message,true))}
+ let tabs=node('div','',host,'tabs');for(let [k,label] of [['summary',T('Overview','Resumen')],['users',T('Users','Usuarios')],['suspended',T('Suspended accounts','Cuentas suspendidas')],['exemptions',T('Payment exemptions','Cuentas exentas de pago')],['payments',T('Payments','Pagos')],['activity',T('Activity','Movimientos')],['setup',T('Payment setup','Configuración de pagos')],['retracts','Retractos'+((adminData?.retracts||[]).filter(r=>r.refund!=='reembolsado').length?' ('+(adminData.retracts.filter(r=>r.refund!=='reembolsado').length)+')':'')],['security',T('Security','Seguridad')],['nexo','NEXO']]){let b=button(label,()=>{adminTab=k;adminUser='';renderAdmin()});if(k===adminTab)b.className='active';tabs.append(b)}
+ let body=node('div','',host);{let r=({summary:adminSummary,users:adminUsers,suspended:adminSuspended,exemptions:adminExemptions,payments:adminPayments,activity:adminActivity,setup:adminSetup,security:adminSecurity,retracts:adminRetracts177,nexo:adminNexo172})[adminTab](body,d);if(r?.catch)r.catch(e=>say(e.message,true))}
  if(d.truncated)node('p',T('Results limited to the latest records.','Resultados limitados a los registros más recientes.'),host,'note')}
 
 function adminExemptions(host,d){
@@ -410,6 +410,20 @@ function adminUsers(host,d){
  select(tb,[['',T('All statuses','Todos los estados')],['active',stateLabel('active')],['pending',stateLabel('pending')],['expired',stateLabel('expired')],['cancelled',stateLabel('cancelled')],['suspended',stateLabel('suspended')]],adminFilters.state,v=>{adminFilters.state=v;draw()});
  tb.append(button(T('Export CSV','Exportar CSV'),()=>downloadCSV('FORM-LDV-usuarios.csv',[[T('Name','Nombre'),T('Email','Correo'),T('Verified','Verificado'),T('Status','Estado'),T('Registered','Registro'),T('Start','Inicio'),T('Access until','Vence'),T('Cancelled','Cancelada')],...rows().map(u=>[u.name,u.email,u.verified?'sí':'no',stateLabel(u.state),u.createdAt,u.startedAt,u.validUntil,u.cancelledAt||''])])));
  tb.append(info);draw()}
+function adminSuspended(host,d){
+ const panel=card(host,T('Suspended accounts','Cuentas suspendidas'));
+ const suspended=d.members.filter(u=>u.suspended);
+ if(!suspended.length){
+  node('p',T('There are no suspended accounts.','No hay cuentas suspendidas.'),panel,'hint');
+  return;
+ }
+ node('p',T('Reactivation restores sign-in. Workspace access follows the account’s current membership or exemption.','Al reactivar una cuenta, la persona puede volver a iniciar sesión. El acceso al espacio de trabajo depende de su membresía o exención vigente.'),panel,'hint');
+ const list=node('table','',node('div','',panel,'tablewrap'));
+ table(list,[T('Name','Nombre'),T('Email','Correo'),T('Suspended since','Suspendida desde'),T('Access until','Vence'),T('Actions','Acciones')],suspended.map(u=>[
+  u.name||'—',u.email,date(u.suspendedAt),date(u.validUntil),
+  button(T('Reactivate account','Reactivar cuenta'),()=>setSuspended(u,false))
+ ]));
+}
 async function setSuspended(u,on){if(on&&!confirm(T('Suspend '+u.email+'? They will lose access immediately and their sessions will be closed.','¿Suspender a '+u.email+'? Perderá el acceso de inmediato y se cerrarán sus sesiones.')))return;await api(on?'suspend':'reactivate',{userId:u.id});await admin();say(on?T('User suspended.','Usuario suspendido.'):T('User reactivated.','Usuario reactivado.'))}
 function userDetail(host,d,u){let c=node('div','',host,'card detail');let h=node('div','',c,'subhead');let hh=node('div','',h);node('div',T('User detail','Detalle del usuario'),hh,'eyebrow');node('h2',u.name||u.email,hh);h.append(button(T('Close','Cerrar'),()=>{adminUser='';renderAdmin()}));
  let g=node('div','',c,'facts');for(let [k,v] of [[T('Email','Correo'),u.email],[T('Email verified','Correo verificado'),u.verified?T('Yes','Sí'):T('No','No')],[T('Registered','Registro'),date(u.createdAt)],[T('Last sign-in','Último ingreso'),date(u.lastSignIn)],[T('Membership start','Inicio de membresía'),date(u.startedAt)],[T('Access until','Vence'),date(u.validUntil)],[T('Renewal','Renovación'),u.cancelledAt?T('Cancelled by the user','Cancelada por el usuario'):T('Manual','Manual')],[T('Screens in use','Pantallas en uso'),u.sessions+'/2']]){let f=node('div','',g);node('small',k,f);node('div',v,f)}
