@@ -264,4 +264,69 @@
   }
   #adminHost .exemptions-actions button { width: 100%; }
   #adminHost .exemptions-actions small:empty { display: none; }
+
+  /* Tendido y Marcada: inherit the approved blue theme, including new options. */
+  #marker142 {
+    color-scheme: dark;
+    accent-color: var(--ldv-cyan);
+    scrollbar-color: var(--ldv-line) var(--ldv-night);
+  }
+  #marker142 aside details {
+    background: var(--ldv-field) !important;
+    color: var(--ldv-ink) !important;
+    border-color: var(--ldv-line) !important;
+    min-width: 0;
+  }
+  #marker142 aside details summary,
+  #marker142 aside details label,
+  #marker142 aside details label span {
+    color: var(--ldv-ink) !important;
+    overflow-wrap: anywhere;
+  }
+  #marker142 aside details summary {
+    cursor: pointer;
+  }
+  #marker142 aside details summary:hover {
+    color: var(--ldv-cyan) !important;
+  }
+  #marker142 aside details p {
+    color: var(--ldv-muted) !important;
+    overflow-wrap: anywhere;
+  }
+  #marker142 input[type="checkbox"] {
+    color-scheme: dark;
+    accent-color: var(--ldv-cyan) !important;
+    flex: 0 0 15px;
+    width: 15px !important;
+    min-width: 15px !important;
+    height: 15px;
+    margin: 2px 0 0 !important;
+    padding: 0;
+  }
+  #marker142 aside details label:has(input:disabled) span {
+    color: var(--ldv-muted) !important;
+  }
+  #marker142 aside details button {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    margin: 3px 0;
+  }
+  #marker142 .m142msg {
+    border-color: var(--ldv-line) !important;
+    overflow-wrap: anywhere;
+  }
+  #marker142 .m142red { color: #ffb1b9 !important; }
+  #marker142 .m142yellow { color: #ffda92 !important; }
+  #marker142 .m142green { color: #a1efc3 !important; }
+  #marker142 .m142gray { color: var(--ldv-muted) !important; }
+  #marker142 .m142canvas {
+    background: var(--ldv-night) !important;
+  }
+  #marker142 .m142canvas > svg {
+    color-scheme: light;
+  }
+  #marker142 header > span[style*="color"] {
+    color: var(--ldv-muted) !important;
+  }
 }
