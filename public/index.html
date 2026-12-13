@@ -386,7 +386,40 @@ function adminExemptions(host,d){
   actions.append(move);
   return [name,social,codeBox,String(x.referralCount||0),screenBox,x.registered?T('Registered','Registrado'):T('Not registered','Sin registrar'),x.active===false?T('Exemption removed','Exención retirada'):x.access?T('Exempt — active','Exenta — activa'):x.verified?T('Exempt — no access currently','Exenta — sin acceso actual'):T('Exempt — pending verification','Exenta — pendiente de verificación'),actions];
  }));
+ adminReferralCommissions(host,entries);
  if(entries.some(x=>!x.email))node('p',T('For a previously authorized address not yet identified, enter its email above to associate it without creating a duplicate.','Para identificar un correo preautorizado sin nombre, introdúcelo arriba: se asociará a su exención sin duplicarla.'),c,'hint');
+}
+function adminReferralCommissions(host,entries){
+ const c=card(host,T('Referral commissions and monthly renewals','Comisiones de referidos y renovaciones mensuales'));
+ node('p','12 meses por cliente desde su primer pago confirmado. Comisión sobre el importe neto recibido en USD.',c,'hint');
+ const bar=node('div','',c,'bar'),creator=document.createElement('select'),month=document.createElement('input');
+ creator.setAttribute('aria-label','Creador');for(const x of entries){const o=document.createElement('option');o.value=x.key;o.textContent=(x.email||x.referralCode)+' · '+x.referralCode;creator.append(o);}bar.append(creator);
+ month.type='month';month.setAttribute('aria-label','Mes de liquidación');const parts=new Intl.DateTimeFormat('en-US',{timeZone:'America/Bogota',year:'numeric',month:'2-digit'}).formatToParts(new Date());month.value=parts.find(x=>x.type==='year').value+'-'+parts.find(x=>x.type==='month').value;month.max=month.value;bar.append(month);
+ const body=node('div','',c),fmt=v=>v===null?'—':'USD '+(v/100).toFixed(2),pct=v=>v===null?'—':(v/100).toFixed(2)+' %';let seq=0;
+ async function load(){const ticket=++seq,key=creator.value,m=month.value;body.replaceChildren();node('p','Cargando…',body,'hint');try{const r=await api('referral_report',{key,month:m});if(ticket!==seq||!c.isConnected)return;render(r,key,m);}catch(e){if(ticket===seq){body.replaceChildren();node('p',e.message,body,'note');}}}
+ function render(r,key,m){
+  const run=(action,extra={})=>api(action,{key,month:m,...extra});
+  body.replaceChildren();const controls=node('div','',body,'bar'),label=node('label','Comisión personalizada (%)',controls),rate=document.createElement('input');rate.type='number';rate.min='0';rate.max='100';rate.step='0.01';rate.value=r.rateBps===null?'':String(r.rateBps/100);label.append(rate);
+  controls.append(button('Confirmar porcentaje',async()=>{const n=Number(rate.value);if(!rate.value||!rate.checkValidity()||!Number.isFinite(n))throw Error('Porcentaje inválido.');if(!await window.ask177('¿Guardar el porcentaje? El primer porcentaje también se aplica a pagos anteriores sin tarifa; cambios posteriores solo a pagos futuros.'))return;await run('referral_commission_rate',{bps:Math.round(n*100)});await load();}));
+  node('p','Mes en hora de Colombia. Los totales de clientes son únicos; un cliente puede tener primer pago y renovación en el mismo mes.',body,'hint');
+  const stats=node('table','',node('div','',body,'tablewrap'));table(stats,['Indicador','Total'],[['Usuarios referidos acumulados',r.totalReferred],['Referidos con pago acumulados',r.totalPaid],['Nuevos usuarios de pago del mes',r.newUsers],['Usuarios que renovaron el mes',r.renewals],['Total de usuarios que pagaron el mes',r.paidUsers],['Neto conocido del mes',fmt(r.netCents)],['Comisión generada del mes',fmt(r.commissionCents)],['Operaciones pendientes de revisión',r.pending],['Comisión pagada registrada',fmt(r.settledCents)],['Saldo / ajuste por reembolso',fmt(r.balanceCents)]]);
+  if(m<month.max&&r.pending===0&&r.balanceCents>0){const pay=node('div','',body,'bar'),proof=document.createElement('input');proof.placeholder='Comprobante del pago al creador';proof.maxLength=300;pay.append(proof,button('Registrar comisión pagada',async()=>{if(!proof.value.trim())throw Error('Introduce el comprobante.');if(!await window.ask177('¿Confirmas que ya pagaste '+fmt(r.balanceCents)+' al creador? Esta acción no envía dinero.'))return;await run('referral_payout',{cents:r.balanceCents,proof:proof.value.trim()});await load();}));}
+  if(r.balanceCents<0)node('p','Existe un ajuste por comisión previamente pagada. Revisa el saldo antes de la siguiente liquidación.',body,'note');
+  node('h3','Detalle de pagos y vigencia individual',body);
+  const t=node('table','',node('div','',body,'tablewrap'));
+  table(t,['Cliente / referencia','Fecha / tipo','Fin de 12 meses','Neto','Comisión','Estado / conciliación'],r.rows.map(p=>{
+   const who=document.createElement('div');node('div',p.email||'—',who);node('small',p.reference,who);
+   const when=document.createElement('div');node('div',p.paidAt.slice(0,10),when);node('small',p.kind==='first'?'Primer pago':'Renovación',when);
+   const state=document.createElement('div');node('div',p.status==='excluded'?'Excluido':p.status==='review'?'Reembolso por revisar':!p.eligible?'Fuera de vigencia':p.commissionCents===null?'Pendiente':'Confirmado',state);
+   if(p.status!=='excluded'&&(p.netCents===null||p.status==='review')){if(p.status!=='review')state.append(button('Consultar PayPal',async()=>{await run('referral_reconcile',{reference:p.reference,paypal:true});await load();}));state.append(button('Conciliar neto',async()=>{const value=window.prompt('Neto real recibido en USD según PayPal, después de comisiones y reembolsos:');if(value===null)return;if(!/^\d+(\.\d{1,2})?$/.test(value.trim()))throw Error('Importe inválido.');const evidence=window.prompt('Comprobante o referencia de PayPal:');if(!evidence?.trim())return;if(!await window.ask177('¿Confirmar neto real de '+value+' USD?'))return;await run('referral_reconcile',{reference:p.reference,netCents:Math.round(Number(value)*100),evidence});await load();}));}
+   if(p.status!=='excluded')state.append(button('Excluir pago reembolsado',async()=>{const evidence=window.prompt('Motivo y comprobante de devolución o reversión:');if(!evidence?.trim())return;if(!await window.ask177('¿Excluir esta operación del cálculo de comisiones? No modifica el acceso del usuario.'))return;await run('referral_reconcile',{reference:p.reference,exclude:true,evidence});await load();}));
+   return [who,when,p.endsAt.slice(0,10),fmt(p.netCents),fmt(p.commissionCents)+' · '+pct(p.rateBps),state];
+  }));
+  if(!r.rows.length)node('p','No hay pagos registrados en este mes.',body,'hint');
+  if(r.payouts.length){node('h3','Historial de liquidaciones',body);const p=node('table','',node('div','',body,'tablewrap'));table(p,['Fecha','Importe','Comprobante'],r.payouts.map(x=>[x.at.slice(0,10),fmt(x.cents),x.proof]));}
+  body.append(button('Exportar CSV del mes',()=>{const cell=v=>{let s=String(v??'');if(/^[=+@\t\r-]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';};const rows=[['Cliente','Referencia','Fecha','Tipo','Vigencia hasta','Neto USD','Porcentaje','Comisión USD','Estado'],...r.rows.map(x=>[x.email,x.reference,x.paidAt,x.kind,x.endsAt,x.netCents===null?'':(x.netCents/100).toFixed(2),x.rateBps===null?'':x.rateBps/100,x.commissionCents===null?'':(x.commissionCents/100).toFixed(2),x.status]),['Total usuarios que pagaron',r.paidUsers],['Renovaciones',r.renewals],['Comisión generada USD',r.commissionCents/100],['Pagada USD',r.settledCents/100],['Pendientes',r.pending]];const blob=new Blob(['\uFEFF'+rows.map(x=>x.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='comisiones-'+r.code+'-'+m+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}));
+ }
+ creator.addEventListener('change',load);month.addEventListener('change',load);bar.append(button('Actualizar',load));if(entries.length)load();
 }
 function adminNexo172(host){
  if(!me?.owner)return;
