@@ -805,3 +805,24 @@
   #mailView .mv-foot button, #demoPanel .dp-ghost, #mailView .dp-ghost { background: var(--ldv-field) !important; color: var(--ldv-ink) !important; border-color: var(--ldv-line) !important; }
   #demoPanel .dp-new { background: var(--ldv-cyan) !important; color: var(--ldv-night) !important; }
 }
+
+@media screen {
+  /* Shared floating tool dialogs and beginner illustrations. */
+  #w16panel, #w16context, #w16restore {
+    background: var(--ldv-panel,#0b223b) !important;
+    color: var(--ldv-ink,#eef7ff) !important;
+    border-color: var(--ldv-line,#3a6481) !important;
+    color-scheme: dark;
+  }
+  #w16panel :is(input,select,button), #w16context button, #w16restore button {
+    background: var(--ldv-field,#112d49) !important;
+    color: var(--ldv-ink,#eef7ff) !important;
+    border-color: var(--ldv-line,#3a6481) !important;
+  }
+  #w16panel :is(strong,label,p), #w16status { color: var(--ldv-ink,#eef7ff) !important; }
+  #guidePanel #guideGraphic, #guidePanel svg, #manual133 .m133detail svg {
+    background: var(--ldv-night,#06172b) !important;
+    border-color: var(--ldv-line,#3a6481) !important;
+  }
+  #guidePanel svg .demoStroke { stroke: var(--ldv-cyan,#51e4ff) !important; }
+}
