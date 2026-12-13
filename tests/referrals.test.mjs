@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import {report,monthKey,captureNet} from '../cloudflare/referrals.mjs';
+const entry={"code":"LDV-TEST","commissionRates":[{"at":"2026-12-01T00:00:00Z","bps":1000},{"at":"2027-02-01T00:00:00Z","bps":2000}]};
+const d={"users":{"a":{"id":"a","referralCode":"LDV-TEST"},"b":{"id":"b","referralCode":"LDV-TEST"},"c":{"id":"c","referralCode":"other"}},"payments":[{"user_id":"a","reference":"1","confirmed_at":"2026-12-13T16:00:00Z","referralNetCents":14000,"amount_cents":15000,"payment_status":"approved"},{"user_id":"a","reference":"2","confirmed_at":"2027-01-13T16:00:00Z","referralNetCents":14000,"amount_cents":15000,"payment_status":"approved","referralRefundStatus":"review"},{"user_id":"b","reference":"3","confirmed_at":"2027-01-14T16:00:00Z","referralNetCents":null,"amount_cents":15000,"payment_status":"approved"},{"user_id":"a","reference":"4","confirmed_at":"2027-02-13T16:00:00Z","referralNetCents":14000,"amount_cents":15000,"payment_status":"approved"},{"user_id":"a","reference":"5","confirmed_at":"2027-12-13T16:00:00Z","referralNetCents":14000,"amount_cents":15000,"payment_status":"approved"},{"user_id":"c","reference":"6","confirmed_at":"2027-01-15T16:00:00Z","referralNetCents":14000,"amount_cents":15000,"payment_status":"approved"}]};
+assert.equal(report(d,entry,'2027-01').pending,2);
+assert.equal(report(d,entry,'2027-02').commissionCents,2800);
+assert.equal(report(d,entry,'2027-12').commissionCents,0);
+assert.equal(monthKey('2027-01-01T03:00:00Z'),'2026-12');
+assert.equal(captureNet({}),null);
+console.log('Referral tests passed');
