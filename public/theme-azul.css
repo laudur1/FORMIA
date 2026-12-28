@@ -826,3 +826,81 @@
   }
   #guidePanel svg .demoStroke { stroke: var(--ldv-cyan,#51e4ff) !important; }
 }
+
+@media screen {
+  /* Feedback, validation and modal notices throughout the application.
+     Keep printable paper, embedded drawings and user colors outside these selectors. */
+  dialog::backdrop { background: #06172bb3; }
+  #tpl135 .ts, #tpl141export .ts,
+  #industrial127 .istat,
+  #grading62Panel #g62Status, #grading63Panel #g63Status, #pdfSheetDialog #sheetStatus,
+  #pdfSheetDialog #tileStatus, #app #nestStatus, #tech47Dialog #tech47Status, #w16panel #w16status,
+  #app #hint {
+    background: var(--ldv-field) !important;
+    color: var(--ldv-ink) !important;
+    border-color: var(--ldv-line) !important;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  #tpl141export {
+    background: var(--ldv-panel) !important;
+    color: var(--ldv-ink) !important;
+    border-color: var(--ldv-line) !important;
+    color-scheme: dark;
+  }
+  #tpl141export .th {
+    background: linear-gradient(110deg,#123858,#081c35 65%) !important;
+    color: var(--ldv-ink) !important;
+    border-color: var(--ldv-line) !important;
+  }
+  #tpl141export .tt {
+    background: var(--ldv-panel) !important;
+    color: var(--ldv-ink) !important;
+    border-color: var(--ldv-line) !important;
+  }
+  #industrial127 h3, #industrial127 th, #industrialVerify134 h3 {
+    background: var(--ldv-field) !important;
+    color: var(--ldv-ink) !important;
+    border-color: var(--ldv-line) !important;
+  }
+  #industrialVerify134 tr.active { background: var(--ldv-field) !important; }
+  #industrialVerify134 .vbadge, #industrialVerify134 .vc { border-color: var(--ldv-line) !important; }
+  #industrialVerify134 .vdetail, #industrial127 .isummary {
+    color: var(--ldv-ink) !important;
+    overflow-wrap: anywhere;
+  }
+  #marker142 .m142msg { background: var(--ldv-field) !important; color: var(--ldv-ink) !important; }
+  #marker142 .m142msg.m142red { color: #ffb1b9 !important; }
+  #marker142 .m142msg.m142yellow { color: #ffda92 !important; }
+  #marker142 .m142msg.m142green { color: #a1efc3 !important; }
+  #marker142 .m142msg.m142gray { color: var(--ldv-muted) !important; }
+  #message, .msg, [role="alert"]:not(:empty), [role="status"]:not(:empty) {
+    color: var(--ldv-ink);
+    overflow-wrap: anywhere;
+  }
+  #message, .msg {
+    background: var(--ldv-field) !important;
+    color: var(--ldv-ink) !important;
+    border-color: var(--ldv-line) !important;
+  }
+  #message.bad, .msg.bad, .error, #f175dialog .f175err {
+    background-color: #4c2336 !important;
+    color: #ffd2dc !important;
+  }
+  #message.bad:empty, .msg.bad:empty, .error:empty, #f175dialog .f175err:empty { background-color: transparent !important; }
+  .note.warn { background: #4a381f !important; color: #ffe2a5 !important; }
+  .badge.ok { background: #11463f !important; color: #aaf6dc !important; }
+  .badge.bad { background: #4c2336 !important; color: #ffd2dc !important; }
+  .badge.muted { background: var(--ldv-field) !important; color: var(--ldv-muted) !important; }
+}
+
+@media screen {
+  #sync177 { color: var(--ldv-muted) !important; }
+  #sync177[style*="rgb(160, 78, 69)"], #sync177[style*="#a04e45" i] { color: #ffb1b9 !important; }
+  #ppOverlay .pp h3, #ppOverlay .pp .pp-amt { color: var(--ldv-ink) !important; }
+  #ppOverlay .pp-logo { color: var(--ldv-cyan) !important; }
+  #demoPanel .dp-small, #mailView .dp-small, #demoPanel .dp-head { color: var(--ldv-ink) !important; }
+  #demoPanel .dp-head { background: var(--ldv-field) !important; }
+  #demoPanel code { background: var(--ldv-field) !important; color: var(--ldv-ink) !important; }
+  #f175dialog .f175err[style*="rgb(64, 88, 62)"], #f175dialog .f175err[style*="#40583e" i] { background: var(--ldv-field) !important; color: var(--ldv-ink) !important; }
+}
