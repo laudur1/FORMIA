@@ -1,3 +1,5 @@
+import {patchTrialShell} from './trial-shell.mjs';
+import {expireReviews} from './trial-identity.mjs';
 import { patchLanguagePreference36 } from './language-preference.mjs';
 import { makeApi } from './api.mjs';
 import { submit } from './submissions.mjs';
@@ -64,8 +66,9 @@ export default {
   const assetTag=response.headers.get('etag');
   let shellHtml;
   if(assetTag&&shellPreferenceCache36?.etag===assetTag){shellHtml=shellPreferenceCache36.html;response.body?.cancel().catch(()=>{});}
-  else{shellHtml=patchLanguagePreference36(await response.text());if(assetTag)shellPreferenceCache36={etag:assetTag,html:shellHtml};}
+  else{shellHtml=patchTrialShell(patchLanguagePreference36(await response.text()));if(assetTag)shellPreferenceCache36={etag:assetTag,html:shellHtml};}
   return new HTMLRewriter().on('head',{element(element){
+    if(url.searchParams.has('registro')||url.searchParams.get('open')==='admin')return;
     element.prepend("<script async src=\"https://www.googletagmanager.com/gtm.js?id=GTM-54LNVKHS\"></script>\n<script>\n  window.dataLayer = window.dataLayer || [];\n  function gtag(){dataLayer.push(arguments);}\n  gtag('js', new Date());\n</script>",{html:true});
   }}).on('script#formia-i18n',{element(element){
     element.replace('<script src="/i18n-extra.js?v=35"></script><script id="formia-i18n" src="/i18n-runtime.js?v=35"></script>',{html:true});
@@ -76,7 +79,7 @@ export default {
 export class LdvState {
  constructor(ctx,env){this.ctx=ctx;this.env=env;this.api=makeApi(env,atelier);this.tail=Promise.resolve();ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS state_chunks (idx INTEGER PRIMARY KEY, data TEXT NOT NULL)');}
  // Serialize all requests, including cron, across awaits. Durable Object is the single writer.
- fetch(req){const p=this.tail.then(()=>this.handle(req));this.tail=p.catch(()=>{});return p.catch(e=>{console.error('LDV state failure',e.name);return error(503,'Servicio temporalmente no disponible.');});}
+ fetch(req){const p=this.tail.then(()=>this.handle(req));this.tail=p.catch(()=>{});return p.then(result=>typeof result==='function'?result():result).catch(e=>{console.error('LDV state failure',e.name);return error(503,'Servicio temporalmente no disponible.');});}
  load(){const rows=this.ctx.storage.sql.exec('SELECT data FROM state_chunks ORDER BY idx').toArray();return rows.length?JSON.parse(rows.map(r=>r.data).join('')):this.api.initial();}
  save(d){const value=JSON.stringify(d);const parts=[];for(let i=0;i<value.length;){let end=Math.min(value.length,i+32768);if(end<value.length&&/[\uD800-\uDBFF]/.test(value[end-1]))end--;parts.push(value.slice(i,end));i=end;}this.ctx.storage.transactionSync(()=>{const sql=this.ctx.storage.sql;const old=sql.exec('SELECT idx,data FROM state_chunks ORDER BY idx').toArray();for(let i=0;i<parts.length;i++)if(old[i]?.data!==parts[i])sql.exec('INSERT INTO state_chunks(idx,data) VALUES(?,?) ON CONFLICT(idx) DO UPDATE SET data=excluded.data',i,parts[i]);if(old.length>parts.length)sql.exec('DELETE FROM state_chunks WHERE idx>=?',parts.length);});}
  async handle(req){const url=new URL(req.url),a=url.searchParams.get('action')||'config',E=this.env;
@@ -90,11 +93,14 @@ export class LdvState {
   // A missing mail service must not claim the owner setup request has been delivered.
   if(['owner_request','recover','email_test'].includes(a)&&!(E.LDV_RESEND_KEY&&E.LDV_MAIL_FROM))return error(503,'Falta configurar el servicio de correo.');
   const d=this.load(),mail=[];let r=await this.api.route(d,a,b,req,url,req.headers.get('cf-connecting-ip')||'unknown',mail);this.save(d);
-  let failed=false,mailDiagnostic='';for(const args of mail){const problem=await deliverMail(E,...args);if(problem){failed=true;mailDiagnostic=problem;console.error('LDV correo: '+problem)}}
+  const finishMail=async()=>{let failed=false,mailDiagnostic='';for(const args of mail){const problem=await deliverMail(E,...args);if(problem){failed=true;mailDiagnostic=problem;console.error('LDV correo: '+problem)}}
   if(failed&&['owner_request','recover','email_test'].includes(a))return error(503,a==='owner_request'?'No se pudo enviar el correo. '+mailDiagnostic:'No se pudo enviar el correo. Comprueba Resend y reintenta.');
   if(failed&&r.headers.get('content-type')==='application/json')return json({...await r.json(),emailWarning:true},r.status);
-  return r;
+  return r;};
+  // Trial mail delivery uses no mutable state: release the serialized state queue after the saved update.
+  if(mail.length&&['signup','resend_verification','trial_confirm','trial_decide'].includes(a))return finishMail;
+  return finishMail();
  }
  allowSubmission(req){const sql=this.ctx.storage.sql,now=Date.now(),window=Math.floor(now/3600000),ip=createHash('sha256').update(req.headers.get('cf-connecting-ip')||'unknown').digest('hex');sql.exec('CREATE TABLE IF NOT EXISTS submission_limits (k TEXT PRIMARY KEY, w INTEGER NOT NULL, n INTEGER NOT NULL)');return this.ctx.storage.transactionSync(()=>{sql.exec('DELETE FROM submission_limits WHERE w<?',window);const keys=[['ip:'+ip,8],['global',100]];for(const [k,max] of keys){const row=sql.exec('SELECT n FROM submission_limits WHERE k=? AND w=?',k,window).toArray()[0];if((row?.n||0)>=max)return false;}for(const [k] of keys)sql.exec('INSERT INTO submission_limits(k,w,n) VALUES(?,?,1) ON CONFLICT(k) DO UPDATE SET n=n+1',k,window);return true;});}
- async reminders(){const E=this.env;if(this.api.missing().length||!E.LDV_RESEND_KEY||!E.LDV_MAIL_FROM)return error(503,'Falta configurar correo o servidor.');const d=this.load();let sent=0,failed=0;const start=Date.now();for(const u of Object.values(d.users).filter(u=>eligible(u)).sort((a,b)=>Date.parse(reminderUntil(a))-Date.parse(reminderUntil(b)))){if(Date.now()-start>18000||sent+failed>=10)break;const until=reminderUntil(u),key=createHash('sha256').update(u.id+'|'+until).digest('hex');try{const r=await fetch('https://api.resend.com/emails',{method:'POST',signal:AbortSignal.timeout(4000),headers:{Authorization:'Bearer '+E.LDV_RESEND_KEY,'Content-Type':'application/json','Idempotency-Key':'ldv-renewal-'+key},body:JSON.stringify({from:E.LDV_MAIL_FROM,to:[u.email],...message(u,E.LDV_SITE_URL)})});if(!r.ok)throw Error('mail');u.m.reminder_sent_for=until;this.save(d);sent++;}catch{failed++;console.error('LDV recordatorio pendiente');}}return json({sent,failed},failed?503:200);}
+ async reminders(){const E=this.env;if(this.api.missing().length)return error(503,'Falta configurar servidor.');const d=this.load();if(expireReviews(d))this.save(d);if(!E.LDV_RESEND_KEY||!E.LDV_MAIL_FROM)return error(503,'Falta configurar correo.');let sent=0,failed=0;const start=Date.now();for(const u of Object.values(d.users).filter(u=>eligible(u)).sort((a,b)=>Date.parse(reminderUntil(a))-Date.parse(reminderUntil(b)))){if(Date.now()-start>18000||sent+failed>=10)break;const until=reminderUntil(u),key=createHash('sha256').update(u.id+'|'+until).digest('hex');try{const r=await fetch('https://api.resend.com/emails',{method:'POST',signal:AbortSignal.timeout(4000),headers:{Authorization:'Bearer '+E.LDV_RESEND_KEY,'Content-Type':'application/json','Idempotency-Key':'ldv-renewal-'+key},body:JSON.stringify({from:E.LDV_MAIL_FROM,to:[u.email],...message(u,E.LDV_SITE_URL)})});if(!r.ok)throw Error('mail');u.m.reminder_sent_for=until;this.save(d);sent++;}catch{failed++;console.error('LDV recordatorio pendiente');}}return json({sent,failed},failed?503:200);}
 }
