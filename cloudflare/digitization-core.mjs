@@ -69,4 +69,59 @@ function digital38TraceInk(rgba,w,h,outline,sensitivity=55){
  for(let pass=0;pass<2&&!stopped;pass++)for(let i=0;i<N&&!stopped;i++)if(ink[i]&&(pass===1?deg[i]===2:deg[i]!==2))for(let k=0;k<8;k++){if(neighbor(i,k)<0||(seen[i]&(1<<k)))continue;const q=trace(i,k);add(q.path,q.closed);if(stopped)break}
  return {paths,limited};
 }
+
+// Bounded, color-connected reference paper detection; independent of zoom and scale.
+// Candidates are full quadrilaterals, not axis-aligned bounding boxes. Ambiguous
+// candidates are returned for user selection instead of guessing.
+function digital40FindReference(rgba,w,h,roi=false){
+ if(!Number.isInteger(w)||!Number.isInteger(h)||w<16||h<16||w*h>1300000||rgba.length!==w*h*4)return [];
+ const n=w*h,seen=new Uint8Array(n),queue=new Int32Array(n),min=Math.max(100,n*(roi ? .015 : .00045)),max=n*(roi ? .86 : .36),out=[];
+ const cross=(a,b,c)=>(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);
+ const area=p=>Math.abs(p.reduce((sum,a,i)=>sum+a.x*p[(i+1)%p.length].y-a.y*p[(i+1)%p.length].x,0))/2;
+ const length=(p,q)=>Math.hypot(p.x-q.x,p.y-q.y);
+ function hull(points){
+  points.sort((a,b)=>a.x-b.x||a.y-b.y);const lo=[],hi=[];
+  for(const p of points){while(lo.length>1&&cross(lo[lo.length-2],lo[lo.length-1],p)<=0)lo.pop();lo.push(p)}
+  for(let i=points.length-1;i>=0;i--){const p=points[i];while(hi.length>1&&cross(hi[hi.length-2],hi[hi.length-1],p)<=0)hi.pop();hi.push(p)}
+  return lo.slice(0,-1).concat(hi.slice(0,-1));
+ }
+ // Use seed and local similarity to resist gradual shading and isolate sharp paper edges.
+ function add(j,i,r,g,b,tail){if(seen[j])return tail;let q=j*4,k=i*4;if(Math.max(Math.abs(rgba[q]-r),Math.abs(rgba[q+1]-g),Math.abs(rgba[q+2]-b))>35||Math.max(Math.abs(rgba[q]-rgba[k]),Math.abs(rgba[q+1]-rgba[k+1]),Math.abs(rgba[q+2]-rgba[k+2]))>27)return tail;seen[j]=1;queue[tail++]=j;return tail}
+ for(let seed=0;seed<n;seed++){
+  if(seen[seed])continue;let r=rgba[seed*4],g=rgba[seed*4+1],b=rgba[seed*4+2],tail=1,head=0,x0=w,x1=-1,y0=h,y1=-1;seen[seed]=1;queue[0]=seed;
+  while(head<tail){let i=queue[head++],y=(i/w)|0,x=i-y*w;x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);if(x>0)tail=add(i-1,i,r,g,b,tail);if(x<w-1)tail=add(i+1,i,r,g,b,tail);if(y>0)tail=add(i-w,i,r,g,b,tail);if(y<h-1)tail=add(i+w,i,r,g,b,tail)}
+  let W=x1-x0+1,H=y1-y0+1;
+  if(tail<min||tail>max||W<12||H<12||W>2*H||H>2*W||x0<1||y0<1||x1>=w-1||y1>=h-1||tail/(W*H)<.39)continue;
+  const left=new Int32Array(H).fill(w),right=new Int32Array(H).fill(-1),top=new Int32Array(W).fill(h),bottom=new Int32Array(W).fill(-1);
+  for(let k=0;k<tail;k++){let i=queue[k],y=((i/w)|0),x=i-y*w,j=y-y0;left[j]=Math.min(left[j],x);right[j]=Math.max(right[j],x);const kx=x-x0;top[kx]=Math.min(top[kx],y);bottom[kx]=Math.max(bottom[kx],y)}
+  const points=[];for(let j=0;j<H;j++)if(right[j]>=0){points.push({x:left[j],y:y0+j});if(right[j]!==left[j])points.push({x:right[j],y:y0+j})}
+  for(let j=0;j<W;j++)if(bottom[j]>=0){points.push({x:x0+j,y:top[j]});if(bottom[j]!==top[j])points.push({x:x0+j,y:bottom[j]})}
+  const q=hull(points),a=area(q);if(q.length<4||!a||tail/a<.84||tail/a>1.22)continue;
+  while(q.length>4){let best=Infinity,k=0;for(let j=0;j<q.length;j++){let v=Math.abs(cross(q[(j+q.length-1)%q.length],q[j],q[(j+1)%q.length]));if(v<best){best=v;k=j}}q.splice(k,1)}
+  const qa=area(q);if(qa/a<.92||tail/qa>1.24)continue;
+  const sides=q.map((p,i)=>length(p,q[(i+1)%4])),ratio=(sides[0]+sides[2])/(sides[1]+sides[3]);
+  if(Math.min(...sides)<11||ratio<.65||ratio>1.54||Math.max(...sides)/Math.min(...sides)>2.15)continue;
+  let angle=0;for(let i=0;i<4;i++){const p=q[i],u=q[(i+3)%4],v=q[(i+1)%4];angle=Math.max(angle,Math.abs((u.x-p.x)*(v.x-p.x)+(u.y-p.y)*(v.y-p.y))/(length(p,u)*length(p,v)))}
+  if(angle>.58)continue;
+  // Start at the upper-left image corner and preserve clockwise order.
+  let first=0;for(let i=1;i<4;i++)if(q[i].x+q[i].y<q[first].x+q[first].y)first=i;
+  // Fit the actual four edges to their boundary pixels and intersect the lines;
+  // this avoids losing the pointed corners of a rotated raster square.
+  const lines=q.map((p,i)=>{const v=q[(i+1)%4],dx=v.x-p.x,dy=v.y-p.y,L=Math.hypot(dx,dy),band=Math.max(1.8,Math.min(6,L*.055));let a=0,b=0,aa=0,bb=0,ab=0,n=0;
+   for(const u of points){const t=((u.x-p.x)*dx+(u.y-p.y)*dy)/(L*L),d=Math.abs((u.x-p.x)*dy-(u.y-p.y)*dx)/L;if(t<.1||t>.9||d>band)continue;n++;a+=u.x;b+=u.y;aa+=u.x*u.x;bb+=u.y*u.y;ab+=u.x*u.y}
+   if(n<8)return null;const x=a/n,y=b/n,theta=.5*Math.atan2(2*(ab/n-x*y),aa/n-x*x-(bb/n-y*y));let vx=Math.cos(theta),vy=Math.sin(theta);if(vx*dx+vy*dy<0){vx=-vx;vy=-vy}if(Math.abs(vx*dy-vy*dx)/L>.14)return null;return {x:x+vy*.5,y:y-vx*.5,vx,vy}
+  });
+  const refined=q.map((p,i)=>{const u=lines[(i+3)%4],v=lines[i];if(!u||!v)return p;const det=u.vx*v.vy-u.vy*v.vx;if(Math.abs(det)<.3)return p;const t=((v.x-u.x)*v.vy-(v.y-u.y)*v.vx)/det,pt={x:u.x+t*u.vx,y:u.y+t*u.vy};return length(p,pt)<=Math.max(5,Math.min(...sides)*.07)?pt:p});
+  const corners=refined.slice(first).concat(refined.slice(0,first)).map(p=>({x:p.x+.5,y:p.y+.5}));
+  const color=Math.max(r,g,b)-Math.min(r,g,b),score=(qa/a)*.4+Math.min(1,tail/qa)*.25+(1-angle)*.25+Math.min(1,color/120)*.1;
+  out.push({p:corners,score,area:qa});if(out.length>24){out.sort((a,b)=>b.score-a.score);out.length=12}
+ }
+ return out.sort((a,b)=>b.score-a.score).slice(0,8);
+}
+// Transform offset from old zoom to new zoom around a screen-coordinate anchor.
+// Works for both directions of the underlying world axes (photo and Cartesian view).
+function digital40Zoom(offset,zoom,mult,anchor,center,min=.6,max=24){
+ const next=Math.max(min,Math.min(max,zoom*mult)),ratio=next/zoom;
+ return {zoom:next,offset:{x:anchor.x-center.x-(anchor.x-center.x-offset.x)*ratio,y:anchor.y-center.y-(anchor.y-center.y-offset.y)*ratio}};
+}
 `;

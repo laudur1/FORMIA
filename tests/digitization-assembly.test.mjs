@@ -19,3 +19,8 @@ const result=vm.runInContext("digital38Calibration(p=>p,[{x:0,y:0},{x:10,y:0},{x
 assert(result.ok&&result.outputFactor===4);
 assert(html.includes('id="d34optionalControls"')&&html.includes('translate.isKnown='));
 console.log('PASS browser-source isolation (no Worker bundler helper), executable calibration with no controls and localized error gateway');
+for(const id of ['d34detectRef','d34rawleft','d34rawright','d34rawup','d34rawdown','d34previewleft','d34previewright','d34previewup','d34previewdown','d34pzoomReset'])assert(html.includes('id="'+id+'"'),id);
+assert(html.includes('function digital40FindReference(')&&html.includes('function digital40Zoom(')&&html.includes('function digital40Reference('));
+assert(html.includes('queuePaint(isRaw?1:2)')&&html.includes('min-height:clamp(400px,calc(95vh - 245px),920px)'));
+assert(html.includes('id="d34rw" type="number" min=".5" max="100" step=".1" placeholder="10"'));
+console.log('PASS enlarged dual views, independent arrows and zoom, automatic square detection, explicit physical dimensions');
