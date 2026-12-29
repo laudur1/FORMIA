@@ -65,7 +65,9 @@ export default {
   let shellHtml;
   if(assetTag&&shellPreferenceCache36?.etag===assetTag){shellHtml=shellPreferenceCache36.html;response.body?.cancel().catch(()=>{});}
   else{shellHtml=patchLanguagePreference36(await response.text());if(assetTag)shellPreferenceCache36={etag:assetTag,html:shellHtml};}
-  return new HTMLRewriter().on('script#formia-i18n',{element(element){
+  return new HTMLRewriter().on('head',{element(element){
+    element.prepend("<script async src=\"https://www.googletagmanager.com/gtm.js?id=GTM-54LNVKHS\"></script>\n<script>\n  window.dataLayer = window.dataLayer || [];\n  function gtag(){dataLayer.push(arguments);}\n  gtag('js', new Date());\n</script>",{html:true});
+  }}).on('script#formia-i18n',{element(element){
     element.replace('<script src="/i18n-extra.js?v=35"></script><script id="formia-i18n" src="/i18n-runtime.js?v=35"></script>',{html:true});
   }}).transform(new Response(shellHtml,{status:response.status,headers}));
  },
