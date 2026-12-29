@@ -50,7 +50,18 @@ export default {
    try{return await stateStub(env).fetch(req)}catch(e){console.error('LDV Worker API failure',e.name);return error(503,'Servidor temporalmente no disponible. Consulta los registros de Cloudflare.');}
   }
   // Only public assets are accessible; the editor is served through the authenticated API.
-  const response=await env.ASSETS.fetch(req);return response;
+  const isShell=url.pathname==='/'||url.pathname==='/index.html';
+  if(!isShell||!['GET','HEAD'].includes(req.method))return env.ASSETS.fetch(req);
+  const requestHeaders=new Headers(req.headers);
+  requestHeaders.delete('if-none-match');requestHeaders.delete('if-modified-since');
+  const response=await env.ASSETS.fetch(new Request(req,{headers:requestHeaders}));
+  if(!response.ok||!String(response.headers.get('content-type')).includes('text/html'))return response;
+  const headers=new Headers(response.headers);
+  headers.delete('etag');headers.delete('content-length');headers.set('cache-control','no-cache');
+  if(req.method==='HEAD')return new Response(null,{status:response.status,headers});
+  return new HTMLRewriter().on('script#formia-i18n',{element(element){
+    element.replace('<script src="/i18n-extra.js?v=35"></script><script id="formia-i18n" src="/i18n-runtime.js?v=35"></script>',{html:true});
+  }}).transform(new Response(response.body,{status:response.status,headers}));
  },
  async scheduled(event,env,ctx){ctx.waitUntil(stateStub(env).fetch('https://internal.invalid/__scheduled').then(async r=>{if(!r.ok)throw Error('Recordatorios pendientes: '+r.status);}).catch(e=>console.error(e.message)));}
 };

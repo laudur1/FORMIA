@@ -9,7 +9,7 @@ preview_urls = false
 [assets]
 directory = "./public"
 binding = "ASSETS"
-run_worker_first = ["/api", "/.netlify/functions/api", "/submissions"]
+run_worker_first = ["/api", "/.netlify/functions/api", "/submissions", "/", "/index.html"]
 
 [[durable_objects.bindings]]
 name = "LDV_STATE"
