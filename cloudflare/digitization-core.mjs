@@ -1,10 +1,11 @@
-// Pure, bounded geometry for the raster digitization wizard. No editor state or network.
-export function digital38Calibration(H0, refs, controls, scale, enlarge) {
+// Browser source stored as data: Wrangler/esbuild must not rewrite functions that are embedded in HTML.
+export const digitizationCoreSource = String.raw`// Pure, bounded geometry for the raster digitization wizard. No editor state or network.
+function digital38Calibration(H0, refs, controls, scale, enlarge) {
  const result={ok:false,factor:null,outputFactor:1,checks:[],reason:'missing',nonparallel:false,independent:0};
  if(typeof H0!=='function'||refs.length!==4)return result;
  const numeric=Number(scale),unknown=scale==='unknown';
  if(!unknown&&(!Number.isFinite(numeric)||numeric<1/100||numeric>1000))return {...result,reason:'scale'};
- if(!controls.length)return {...result,factor:unknown?null:numeric,outputFactor:enlarge&&!unknown?numeric:1};
+ if(!controls.length)return {...result,ok:!unknown||!enlarge,reason:unknown&&enlarge?'missing':'reference',factor:unknown?null:numeric,outputFactor:enlarge&&!unknown?numeric:1};
  const inside=p=>{let sign=0;for(let i=0;i<refs.length;i++){const a=refs[i],b=refs[(i+1)%refs.length],v=(b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x);if(Math.abs(v)<1e-8)continue;const s=Math.sign(v);if(sign&&s!==sign)return false;sign=s;}return true;};
  const checked=controls.map(c=>{
   const [a,b]=c.p||[],known=Number(c.known);if(!a||!b||!Number.isFinite(known)||known<=0||known>10000)return {known,valid:false,reason:'value'};
@@ -17,19 +18,19 @@ export function digital38Calibration(H0, refs, controls, scale, enlarge) {
  if(!Number.isFinite(factor)||factor<1/100||factor>1000)return {...result,reason:'scale',checks:checked};
  const checks=checked.map((c,i)=>{if(!c.valid)return c;const measured=c.physical*factor,error=measured-c.known,pct=Math.abs(error)/c.known*100;return {...c,anchor:unknown&&i===0,measured,error,pct,ok:Math.abs(error)<=.2+1e-8&&pct<=1+1e-8}});
  // For 1:2 or 1:4, compare in final full-size units, even when preserving source size.
- // Require controls in substantially different directions. Reject repeated/reversed segments.
+ // Optional controls check the directions actually measured. Reject repeated/reversed segments.
  let nonparallel=false,duplicate=false;
  for(let i=0;i<checks.length;i++)for(let j=0;j<i;j++){const a=checks[i],b=checks[j];if(!a.valid||!b.valid)continue;const sine=Math.abs(a.dx*b.dy-a.dy*b.dx)/(a.physical*b.physical);if(sine>=.35)nonparallel=true;const gap=(p,q)=>Math.hypot(p.x-q.x,p.y-q.y);if((gap(a.p[0],b.p[0])<=.03&&gap(a.p[1],b.p[1])<=.03)||(gap(a.p[0],b.p[1])<=.03&&gap(a.p[1],b.p[0])<=.03))duplicate=true}
  const independent=checks.filter(c=>c.valid&&!c.anchor).length;
- const ok=controls.length>=2&&checks.every(c=>c.valid&&c.ok)&&nonparallel&&!duplicate&&independent>0;
+ const ok=checks.every(c=>c.valid&&c.ok)&&!duplicate;
  const errRows=checks.filter(c=>c.valid);
  const worst=errRows.reduce((a,b)=>Math.abs(b.error||0)>Math.abs(a.error||0)?b:a,errRows[0]||{known:0,measured:0,error:0,pct:0});
- return {ok,factor,outputFactor:enlarge?factor:1,checks,nonparallel,independent,reason:controls.length<2?'missing':duplicate?'duplicate':!checks.every(c=>c.valid)?'invalid':!nonparallel?'direction':!checks.every(c=>c.ok)?'mismatch':'ok',known:worst.known,measured:worst.measured,error:worst.error,pct:worst.pct,separate:checks.every(c=>c.reason!=='square')};
+ return {ok,factor,outputFactor:enlarge?factor:1,checks,nonparallel,independent,reason:duplicate?'duplicate':!checks.every(c=>c.valid)?'invalid':!checks.every(c=>c.ok)?'mismatch':'ok',known:worst.known,measured:worst.measured,error:worst.error,pct:worst.pct,separate:checks.every(c=>c.reason!=='square')};
 }
 
 // Convert bounded raster ink to editable centerline candidates. Result is deliberately
 // geometry only, never assumes a text glyph, dart or other semantic marking.
-export function digital38TraceInk(rgba,w,h,outline,sensitivity=55){
+function digital38TraceInk(rgba,w,h,outline,sensitivity=55){
  if(!Number.isInteger(w)||!Number.isInteger(h)||w<8||h<8||w*h>2100000||rgba.length!==w*h*4||outline.length<3||outline.length>1800)throw Error('invalid_raster');
  const N=w*h,inside=new Uint8Array(N);
  // Scanline polygon mask (no per-pixel point-in-polygon). Remove a thin border to
@@ -68,3 +69,4 @@ export function digital38TraceInk(rgba,w,h,outline,sensitivity=55){
  for(let pass=0;pass<2&&!stopped;pass++)for(let i=0;i<N&&!stopped;i++)if(ink[i]&&(pass===1?deg[i]===2:deg[i]!==2))for(let k=0;k<8;k++){if(neighbor(i,k)<0||(seen[i]&(1<<k)))continue;const q=trace(i,k);add(q.path,q.closed);if(stopped)break}
  return {paths,limited};
 }
+`;
