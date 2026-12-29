@@ -1,0 +1,17 @@
+{
+  "status": "draft_not_enabled",
+  "languages": [
+    "ar",
+    "ru",
+    "hi",
+    "zh-Hans",
+    "tr"
+  ],
+  "catalog_entries": 5287,
+  "catalog_entries_with_five_translations": 305,
+  "remaining_catalog_entries": 4982,
+  "main_tool_names": 56,
+  "main_tool_guides": 56,
+  "full_manual_entries_drafted": 72,
+  "review": "Terminology and functional behavior must be reviewed with native speakers before activation. No language currently enabled by this file."
+}
