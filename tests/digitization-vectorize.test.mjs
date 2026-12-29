@@ -20,3 +20,38 @@ im=image([50,60,75]);im.polygon([[190,25],[760,25],[760,575],[190,575]],[248,248
 im=image([249,248,242]);im.line([300,100],[500,400],[30,30,30],2);assert.notEqual(vectorize(im.a,w,h,ref).reason,'ok');
 im=image();im.polygon([[200,100],[390,100],[390,490],[200,490]],[240,240,230]);im.polygon([[500,100],[690,100],[690,490],[500,490]],[240,240,230]);assert.equal(vectorize(im.a,w,h,ref).reason,'ambiguous');
 console.log('PASS automatic cut-out and drawn-outline reconstruction, curves, straight lines, dots, ambiguity and no fabricated outline');
+
+// Faint pencil on unevenly lit paper, handwritten labels inside and outside.
+// Local graphite contrast is just 8–14 intensity levels, well below the old
+// global contour threshold; illumination varies gradually by much more.
+function faintPhoto(withPattern=true,partial=false){
+ const a=new Uint8ClampedArray(w*h*4),shade=(x,y)=>Math.round(195+24*Math.sin(x/145)+12*Math.cos(y/160)+22*Math.exp(-((x-130)**2+(y-480)**2)/7500));
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){const v=shade(x,y),i=(y*w+x)*4;a.set([v,v-2,v-5,255],i)}
+ const dark=(x,y,amount)=>{if(x>=0&&x<w&&y>=0&&y<h){const i=(y*w+x)*4;const v=shade(x,y)-amount;a[i]=Math.min(a[i],v);a[i+1]=Math.min(a[i+1],v-2);a[i+2]=Math.min(a[i+2],v-5)}};
+ const stroke=(q,r,amount=12)=>{const L=Math.hypot(r[0]-q[0],r[1]-q[1]);for(let j=0;j<=L*2;j++){const t=j/(L*2||1),x=Math.round(q[0]+(r[0]-q[0])*t),y=Math.round(q[1]+(r[1]-q[1])*t);dark(x,y,amount);dark(x-1,y,Math.round(amount*.65));dark(x,y-1,Math.round(amount*.65))}};
+ const chain=(p,amount=12)=>{for(let i=1;i<p.length;i++)stroke(p[i-1],p[i],amount)};
+ if(withPattern){const p=[[275,72],[380,65],[420,90],[450,135],[472,185],[497,204],[483,330],[490,502],[330,505],[290,380],[270,235],[275,72]];
+  if(partial)chain(p.slice(0,-1),12);else chain(p,12);
+  chain([[278,218],[493,218]],12);chain([[308,389],[486,389]],11);chain([[382,70],[382,501]],13);
+  chain(Array.from({length:35},(_,i)=>[300+140*i/34,95+110*Math.sin(i/34*Math.PI/2)]),14);
+  // Exterior leader and numbers should not alter the outline.
+  chain([[489,389],[535,389],[529,383]],23);chain([[540,374],[550,370],[555,378],[539,390],[556,390]],28);
+  // Interior A and M: small disconnected nearby glyphs.
+  chain([[414,421],[419,409],[425,421],[416,416],[423,416]],45);
+  chain([[432,421],[432,409],[438,416],[443,409],[443,421]],45);
+ }
+ for(let y=70;y<170;y++)for(let x=50;x<150;x++){a.set([33,134,190,255],(y*w+x)*4)}
+ return a;
+}
+const faint=vectorize(faintPhoto(),w,h,ref,55,'auto');
+console.log('faint',faint.reason,faint.kind,faint.outline?.length,faint.excludedLabels,faint.paths?.length);
+assert.equal(faint.reason,'ok');assert.equal(faint.kind,'drawn');
+const fx=faint.outline.map(p=>p.x),fy=faint.outline.map(p=>p.y);
+assert(Math.min(...fx)>260&&Math.min(...fx)<282&&Math.max(...fx)>485&&Math.max(...fx)<505&&Math.min(...fy)<76&&Math.max(...fy)>491&&Math.max(...fy)<514,'full pencil mold, not a shadow or exterior note');
+assert(faint.paths.some(p=>p.p.length===2&&Math.hypot(p.p[1].x-p.p[0].x,p.p[1].y-p.p[0].y)>80),'long construction retained');
+assert(faint.paths.every(v=>!v.p.some(p=>p.x>410&&p.x<450&&p.y>406&&p.y<425)),'letter clusters excluded');
+assert(faint.excludedLabels>=2,'likely adjacent glyphs filtered');
+assert.notEqual(vectorize(faintPhoto(false),w,h,ref).reason,'ok','illumination alone rejected');
+console.log('PASS faint graphite, lighting differences, outside leaders and inside handwritten labels');
+assert.notEqual(vectorize(faintPhoto(true,true),w,h,ref).reason,'ok','partial enclosed construction cell must not be accepted as full mold');
+console.log('PASS incomplete outer contour rejected instead of exporting a construction cell');

@@ -133,18 +133,52 @@ function digital41Vectorize(rgba,w,h,reference,sensitivity=55,preferred='auto'){
  const blocked=new Uint8Array(n);let rx0=Math.max(0,Math.floor(Math.min(...reference.map(p=>p.x)))-4),rx1=Math.min(w-1,Math.ceil(Math.max(...reference.map(p=>p.x)))+4),ry0=Math.max(0,Math.floor(Math.min(...reference.map(p=>p.y)))-4),ry1=Math.min(h-1,Math.ceil(Math.max(...reference.map(p=>p.y)))+4);
  // Mask the solid reference card with a small safety margin; never trace it.
  for(let y=ry0;y<=ry1;y++)for(let x=rx0;x<=rx1;x++)if(inside(reference,x+.5,y+.5)||reference.some((a,i)=>{const b=reference[(i+1)%4],dx=b.x-a.x,dy=b.y-a.y,t=Math.max(0,Math.min(1,((x-a.x)*dx+(y-a.y)*dy)/(dx*dx+dy*dy||1)));return (x-a.x-dx*t)**2+(y-a.y-dy*t)**2<16}))blocked[y*w+x]=1;
- const stride=w+1,S=(w+1)*(h+1),R=new Uint32Array(S),G=new Uint32Array(S),B=new Uint32Array(S);
- for(let y=1;y<=h;y++){let r=0,g=0,b=0;for(let x=1;x<=w;x++){let j=((y-1)*w+x-1)*4,i=y*stride+x;r+=rgba[j];g+=rgba[j+1];b+=rgba[j+2];R[i]=R[i-stride]+r;G[i]=G[i-stride]+g;B[i]=B[i-stride]+b}}
- const sum=(A,x,y,X,Y)=>A[Y*stride+X]-A[y*stride+X]-A[Y*stride+x]+A[y*stride+x];
- const radius=Math.max(7,Math.min(19,Math.round(Math.max(w,h)/90))),ink=new Uint8Array(n),strength=new Uint8Array(n),threshold=29-Number(sensitivity)*.23;
- for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x;if(blocked[i])continue;const j=i*4,x0=Math.max(0,x-radius),y0=Math.max(0,y-radius),X=Math.min(w,x+radius+1),Y=Math.min(h,y+radius+1),a=(X-x0)*(Y-y0),mr=sum(R,x0,y0,X,Y)/a,mg=sum(G,x0,y0,X,Y)/a,mb=sum(B,x0,y0,X,Y)/a,dr=mr-rgba[j],dg=mg-rgba[j+1],db=mb-rgba[j+2],lum=.299*mr+.587*mg+.114*mb,dark=.299*dr+.587*dg+.114*db,chroma=Math.max(0,Math.max(rgba[j],rgba[j+1],rgba[j+2])-Math.min(rgba[j],rgba[j+1],rgba[j+2])-(Math.max(mr,mg,mb)-Math.min(mr,mg,mb))),v=Math.max(dark,chroma*.78,lum<115?-dark*.85:0);strength[i]=Math.min(255,Math.max(0,Math.round(v*3.5)));if(v>=threshold)ink[i]=1}
- // Remove isolated sensor noise without erasing two-pixel pencil strokes.
- const cleanInk=ink.slice();for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=y*w+x;if(ink[i]&&ink[i-1]+ink[i+1]+ink[i-w]+ink[i+w]+ink[i-w-1]+ink[i-w+1]+ink[i+w-1]+ink[i+w+1]<2)cleanInk[i]=0}
+ const radius=Math.max(7,Math.min(19,Math.round(Math.max(w,h)/90))),threshold=29-Number(sensitivity)*.23;
  function morph(a,r,dil){const tmp=new Uint8Array(n),out=new Uint8Array(n),k=2*r+1;for(let y=0;y<h;y++){let sum=0;for(let x=-r;x<w+r;x++){const add=x+r,del=x-r-1;if(add>=0&&add<w)sum+=a[y*w+add];if(del>=0&&del<w)sum-=a[y*w+del];if(x>=0&&x<w)tmp[y*w+x]=dil?+(sum>0):+(sum===k)}}for(let x=0;x<w;x++){let sum=0;for(let y=-r;y<h+r;y++){const add=y+r,del=y-r-1;if(add>=0&&add<h)sum+=tmp[add*w+x];if(del>=0&&del<h)sum-=tmp[del*w+x];if(y>=0&&y<h)out[y*w+x]=dil?+(sum>0):+(sum===k)}}return out}
  const close=(a,r)=>morph(morph(a,r,true),r,false),open=(a,r)=>morph(morph(a,r,false),r,true);
- const queue=new Int32Array(n);
+
+ // Directional, two-sided pencil response. A cast shadow/lighting ramp is
+ // a one-sided change; a real dark stroke is darker than both flanks.
+ const queue=new Int32Array(n),luma=new Uint8Array(n),ridge=new Uint8Array(n),pencil=new Uint8Array(n);
+ for(let i=0;i<n;i++){let j=i*4;luma[i]=Math.round((77*rgba[j]+150*rgba[j+1]+29*rgba[j+2])/256)}
+ const faint=Math.max(2.5,6.2-Number(sensitivity)*.058),strong=Math.max(5.5,11-Number(sensitivity)*.065);
+ const offsets=[2,4,6],margin=7;
+ for(let y=margin;y<h-margin;y++)for(let x=margin;x<w-margin;x++){const i=y*w+x;if(blocked[i])continue;
+  // A little smoothing across three adjacent samples rejects JPEG speckles.
+  // Two-sided contrast on horizontal, vertical and both diagonal normals.
+  let response=0;
+  for(let d=0;d<4;d++){let normal=d===0?1:d===1?w:d===2?w+1:w-1,tangent=d===0?w:d===1?1:d===2?w-1:w+1;
+   let center=(2*luma[i]+luma[i-tangent]+luma[i+tangent])/4;
+   for(const k of offsets){const a=i-k*normal,b=i+k*normal;if(blocked[a]||blocked[b])continue;const lo=(2*luma[a]+luma[a-tangent]+luma[a+tangent])/4,hi=(2*luma[b]+luma[b-tangent]+luma[b+tangent])/4;response=Math.max(response,Math.min(lo-center,hi-center))}
+  }
+  if(response>=faint){ridge[i]=Math.min(255,Math.round(response*8));pencil[i]=1}
+ }
+ // Hysteresis on connected narrow strokes. Weak graphite is accepted where
+ // a coherent stroke contains stronger evidence, not in isolated background noise.
+ const visited=new Uint8Array(n);
+ for(let seed=0;seed<n;seed++){if(!pencil[seed]||visited[seed])continue;let head=0,tail=1,peak=0,x0=w,y0=h,X=-1,Y=-1;queue[0]=seed;visited[seed]=1;
+  while(head<tail){let i=queue[head++],x=i%w,y=(i/w)|0;peak=Math.max(peak,ridge[i]/8);x0=Math.min(x0,x);X=Math.max(X,x);y0=Math.min(y0,y);Y=Math.max(Y,y);for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const k=i+dy*w+dx;if(pencil[k]&&!visited[k]){visited[k]=1;queue[tail++]=k}}}
+  if(tail<5||peak<strong&&Math.max(X-x0,Y-y0)<Math.max(16,Math.min(w,h)*.045))for(let k=0;k<tail;k++)pencil[queue[k]]=0;
+ }
+ // The card and any broad one-sided luminance change are excluded.
+ const pencilGap=Math.max(2,Math.min(4,Math.round(Math.min(w,h)/200)));
+
  function exterior(barrier){const seen=new Uint8Array(n);let head=0,tail=0;function put(i){if(!seen[i]&&!barrier[i]){seen[i]=1;queue[tail++]=i}}for(let x=0;x<w;x++){put(x);put((h-1)*w+x)}for(let y=1;y<h-1;y++){put(y*w);put(y*w+w-1)}while(head<tail){let i=queue[head++],x=i%w;if(x)put(i-1);if(x<w-1)put(i+1);if(i>=w)put(i-w);if(i<n-w)put(i+w)}return seen}
  function filled(barrier){const ext=exterior(barrier),out=new Uint8Array(n);for(let i=0;i<n;i++)if(!ext[i]&&!blocked[i])out[i]=1;return out}
+ // Retain enclosed spaces rather than EVERY dark pixel attached to an
+ // outline. Handwritten dimensions, labels, leaders and arrows extending
+ // outside a contour are not part of a closed pattern's boundary.
+ function drawnFill(b){
+  const ext=exterior(b),rooms=new Uint8Array(n),seen=new Uint8Array(n),minRoom=Math.max(24,Math.round(n*.000065));
+  for(let seed=0;seed<n;seed++){if(ext[seed]||b[seed]||blocked[seed]||seen[seed])continue;let head=0,tail=1;queue[0]=seed;seen[seed]=1;
+   function add(j){if(!ext[j]&&!b[j]&&!blocked[j]&&!seen[j]){seen[j]=1;queue[tail++]=j}}
+   while(head<tail){let i=queue[head++],x=i%w;if(x)add(i-1);if(x<w-1)add(i+1);if(i>=w)add(i-w);if(i<n-w)add(i+w)}
+   if(tail>=minRoom)for(let k=0;k<tail;k++)rooms[queue[k]]=1;
+  }
+  const near=morph(rooms,Math.max(2,pencilGap),true);
+  for(let i=0;i<n;i++)if(b[i]&&near[i]&&!blocked[i])rooms[i]=1;
+  return close(rooms,1);
+ }
  function components(mask,inkBarrier=null){const ids=new Int32Array(n),found=[];let id=0;for(let seed=0;seed<n;seed++){if(!mask[seed]||ids[seed])continue;id++;let head=0,tail=1,area=0,interior=0,x0=w,y0=h,X=-1,Y=-1;queue[0]=seed;ids[seed]=id;
   function add(j){if(mask[j]&&!ids[j]){ids[j]=id;queue[tail++]=j}}
   while(head<tail){let i=queue[head++],x=i%w,y=(i/w)|0;area++;if(!inkBarrier||!inkBarrier[i])interior++;x0=Math.min(x0,x);X=Math.max(X,x);y0=Math.min(y0,y);Y=Math.max(Y,y);if(x)add(i-1);if(x<w-1)add(i+1);if(y)add(i-w);if(y<h-1)add(i+w)}
@@ -152,8 +186,8 @@ function digital41Vectorize(rgba,w,h,reference,sensitivity=55,preferred='auto'){
  }found.sort((a,b)=>b.area-a.area);return {ids,found:found.slice(0,5)}}
  // A drawn-on-sheet outline is recovered by closing at most a few raster pixels
  // and filling enclosed regions. No long gap is fabricated.
- const barrier=close(cleanInk,2);for(let i=0;i<n;i++)if(blocked[i])barrier[i]=0;
- const inkFilled=filled(barrier);let drawn=components(open(inkFilled,2),barrier);
+ const barrier=close(pencil,pencilGap);for(let i=0;i<n;i++)if(blocked[i])barrier[i]=0;
+ const inkFilled=drawnFill(barrier);let drawn=components(open(inkFilled,2),barrier);
  // A cut-out paper silhouette is recovered independently from perimeter colors.
  const bins=new Map();function border(i){let j=i*4,r=rgba[j],g=rgba[j+1],b=rgba[j+2],key=(r>>4)*256+(g>>4)*16+(b>>4),q=bins.get(key)||[0,0,0,0];q[0]++;q[1]+=r;q[2]+=g;q[3]+=b;bins.set(key,q)}
  for(let x=0;x<w;x+=3){border(x);border((h-1)*w+x)}for(let y=0;y<h;y+=3){border(y*w);border(y*w+w-1)}
@@ -161,16 +195,59 @@ function digital41Vectorize(rgba,w,h,reference,sensitivity=55,preferred='auto'){
  const foreground=new Uint8Array(n);
  if(bgCoverage>.62){for(let i=0;i<n;i++){if(blocked[i])continue;const j=i*4;let same=false;for(const c of colors)if(Math.max(Math.abs(rgba[j]-c[0]),Math.abs(rgba[j+1]-c[1]),Math.abs(rgba[j+2]-c[2]))<34){same=true;break}if(!same)foreground[i]=1}}
  const paper=components(open(filled(close(foreground,2)),2));const coverage=new Map();for(let i=0;i<n;i++)if(foreground[i]&&paper.ids[i])coverage.set(paper.ids[i],(coverage.get(paper.ids[i])||0)+1);paper.found=paper.found.filter(c=>(coverage.get(c.id)||0)/c.area>.55);
+ function paperEvidence(c){
+  let checks=0,good=0,steps=0;
+  const diff=(a,b)=>Math.max(Math.abs(rgba[4*a]-rgba[4*b]),Math.abs(rgba[4*a+1]-rgba[4*b+1]),Math.abs(rgba[4*a+2]-rgba[4*b+2]));
+  for(let y=Math.max(7,c.y0);y<=Math.min(h-8,c.Y);y++)for(let x=Math.max(7,c.x0);x<=Math.min(w-8,c.X);x++){
+   const i=y*w+x;if(paper.ids[i]!==c.id)continue;
+   for(const d of [-1,1,-w,w]){if(paper.ids[i+d]===c.id||++steps%3)continue;if(blocked[i+3*d]||blocked[i-3*d])continue;
+    checks++;const near=diff(i-d,i+2*d),far=diff(i-5*d,i+5*d);
+    if(near>=21&&near>=far*.52&&far>=27)good++;
+   }
+  }
+  return checks>=12?good/checks:0;
+ }
+ // A paper silhouette is valid only with a continuous physical edge.
+ // Color alone (e.g. a bright patch) must never create a pattern.
+ paper.found=paper.found.map(c=>({...c,edge:paperEvidence(c)})).filter(c=>c.edge>=.62);
  const overlap=(a,b)=>Math.max(0,Math.min(a.X,b.X)-Math.max(a.x0,b.x0)+1)*Math.max(0,Math.min(a.Y,b.Y)-Math.max(a.y0,b.y0)+1)/Math.max(1,Math.min((a.X-a.x0+1)*(a.Y-a.y0+1),(b.X-b.x0+1)*(b.Y-b.y0+1)));
  const largest=paper.found[0];
- if(largest&&largest.fill>.89){const sheet=new Uint8Array(n);for(let i=0;i<n;i++)sheet[i]=+(paper.ids[i]===largest.id);const safe=morph(sheet,Math.max(5,radius),false),restricted=new Uint8Array(n);for(let i=0;i<n;i++)if(safe[i])restricted[i]=cleanInk[i];const innerBarrier=close(restricted,2),innerDrawn=components(open(filled(innerBarrier),2),innerBarrier);if(innerDrawn.found[0]&&innerDrawn.found[0].area<largest.area*.86)drawn=innerDrawn}
+ if(largest&&largest.fill>.89){const sheet=new Uint8Array(n);for(let i=0;i<n;i++)sheet[i]=+(paper.ids[i]===largest.id);const safe=morph(sheet,Math.max(5,radius),false),restricted=new Uint8Array(n);for(let i=0;i<n;i++)if(safe[i])restricted[i]=pencil[i];const innerBarrier=close(restricted,pencilGap),innerDrawn=components(open(drawnFill(innerBarrier),2),innerBarrier);if(innerDrawn.found[0]&&innerDrawn.found[0].area<largest.area*.86)drawn=innerDrawn}
  const stroke=drawn.found[0],contained=(a,b)=>a&&b&&a.x0>=b.x0-4&&a.X<=b.X+4&&a.y0>=b.y0-4&&a.Y<=b.Y+4;
  // If the outer sheet is rectangular and a clearly enclosed drawing is on
  // it, prefer the drawing; an irregular cut piece retains its actual cut edge.
- let chosen,source,kind;if(preferred==='paper'){chosen=largest;source=paper;kind='paper'}else if(preferred==='drawn'){chosen=stroke;source=drawn;kind='drawn'}else if(largest&&stroke&&contained(stroke,largest)&&stroke.area<largest.area*.88&&largest.fill>.89){chosen=stroke;source=drawn;kind='drawn'}else if(largest){chosen=largest;source=paper;kind='paper';if(stroke&&overlap(stroke,largest)<.65&&stroke.area>largest.area*.5)return {reason:'ambiguous'}}else{chosen=stroke;source=drawn;kind='drawn'}
+ let chosen,source,kind;if(preferred==='paper'){chosen=largest;source=paper;kind='paper'}else if(preferred==='drawn'){chosen=stroke;source=drawn;kind='drawn'}else if(largest&&stroke&&contained(stroke,largest)&&stroke.area<largest.area*.88&&largest.fill>.82&&stroke.area>largest.area*.11&&(stroke.X-stroke.x0)>.22*(largest.X-largest.x0)&&(stroke.Y-stroke.y0)>.25*(largest.Y-largest.y0)){chosen=stroke;source=drawn;kind='drawn'}else if(largest){chosen=largest;source=paper;kind='paper';if(stroke&&overlap(stroke,largest)<.65&&stroke.area>largest.area*.18)return {reason:'ambiguous'}}else{chosen=stroke;source=drawn;kind='drawn'}
  if(!chosen)return {reason:'none'};
  if(source.found[1]?.area>chosen.area*.43)return {reason:'ambiguous'};
- const mask=new Uint8Array(n);for(let i=0;i<n;i++)if(source.ids[i]===chosen.id)mask[i]=1;
+ let mask=new Uint8Array(n);for(let i=0;i<n;i++)if(source.ids[i]===chosen.id)mask[i]=1;
+ // The selected exterior encloses all internal marks, including loops in letters.
+ // Fill tiny internal holes before measuring and tracing the lines.
+ if(kind==='drawn')mask=filled(mask);
+ if(kind==='drawn'){
+  // A closed construction cell is not sufficient evidence of the entire
+  // pattern. Look for extensive, connected graphite geometry continuing
+  // well outside the selected face. Ignore isolated notes and straight
+  // measurement leaders; a large missing portion must not be invented.
+  const near=morph(mask,Math.max(5,pencilGap+2),true),outsideSeen=new Uint8Array(n),span=Math.max(chosen.X-chosen.x0,chosen.Y-chosen.y0),minor=Math.min(chosen.X-chosen.x0,chosen.Y-chosen.y0);
+  function graphite(i){const j=i*4;return pencil[i]&&Math.max(rgba[j],rgba[j+1],rgba[j+2])-Math.min(rgba[j],rgba[j+1],rgba[j+2])<57}
+  for(let start=0;start<n;start++){if(outsideSeen[start]||near[start]||!graphite(start))continue;let head=0,tail=1,x0=w,y0=h,X=-1,Y=-1,joined=false;queue[0]=start;outsideSeen[start]=1;
+   while(head<tail){const i=queue[head++],x=i%w,y=(i/w)|0;x0=Math.min(x0,x);X=Math.max(X,x);y0=Math.min(y0,y);Y=Math.max(Y,y);
+    for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const j=i+dy*w+dx;if(!graphite(j))continue;if(near[j]){joined=true;continue}if(!outsideSeen[j]){outsideSeen[j]=1;queue[tail++]=j}}
+   }
+   const far=Math.max(chosen.x0-x0,X-chosen.X,chosen.y0-y0,Y-chosen.Y);
+   if(joined&&Math.max(X-x0,Y-y0)>span*.32&&Math.min(X-x0,Y-y0)>span*.12&&far>Math.max(16,minor*.23))return {reason:'partial'};
+  }
+ }
+ if(kind==='paper'&&preferred==='auto'&&chosen.fill>.94){
+  // A rectangular carrier with a substantial drawing wholly inside it
+  // may be an uncut sheet, not a rectangular pattern. Require a closed
+  // drawn outline or explicit confirmation of cut-paper mode.
+  const insideSheet=morph(mask,Math.max(8,Math.round(Math.min(chosen.X-chosen.x0,chosen.Y-chosen.y0)*.035)),false);
+  let density=0,borderInk=0,x0=w,y0=h,X=-1,Y=-1;
+  for(let y=chosen.y0;y<=chosen.Y;y++)for(let x=chosen.x0;x<=chosen.X;x++){const i=y*w+x;if(!mask[i]||!pencil[i])continue;if(!insideSheet[i]){borderInk++;continue}density++;x0=Math.min(x0,x);X=Math.max(X,x);y0=Math.min(y0,y);Y=Math.max(Y,y)}
+  if(density>chosen.area*.003&&X-x0>(chosen.X-chosen.x0)*.42&&Y-y0>(chosen.Y-chosen.y0)*.42&&borderInk<density*.04)return {reason:'partial'};
+ }
+
  function polyArea(p){let a=0;for(let i=0,j=p.length-1;i<p.length;j=i++)a+=p[j].x*p[i].y-p[j].y*p[i].x;return Math.abs(a/2)}
  // Trace only the selected component's exterior lattice edges; keep holes for
  // internal geometry rather than replacing the exterior with its convex hull.
@@ -178,6 +255,11 @@ function digital41Vectorize(rgba,w,h,reference,sensitivity=55,preferred='auto'){
  for(let y=chosen.y0;y<=chosen.Y;y++)for(let x=chosen.x0;x<=chosen.X;x++){let i=y*w+x;if(!mask[i])continue;let a=y*sw+x,b=a+1,c=b+sw,d=a+sw;if(!mask[i-w])edge(a,b);if(!mask[i+1])edge(b,c);if(!mask[i+w])edge(c,d);if(!mask[i-1])edge(d,a)}
  let outline=[],best=0;while(edges.size){let start=edges.keys().next().value,k=start,p=[];for(let j=0;j<Math.min(4*n,200000);j++){const q=edges.get(k);if(!q?.length)break;p.push({x:k%sw,y:(k/sw)|0});let v=q.pop();if(!q.length)edges.delete(k);k=v;if(k===start){const a=polyArea(p);if(a>best){best=a;outline=p}break}}}
  if(outline.length<12||best<chosen.area*.8)return {reason:'none'};
+ if(kind==='drawn'){
+  let hits=0,trials=0;
+  for(let j=0;j<outline.length;j+=Math.max(1,Math.floor(outline.length/400))){let {x,y}=outline[j],ok=false;trials++;for(let dy=-5;dy<=5&&!ok;dy++)for(let dx=-5;dx<=5;dx++){const X=x+dx,Y=y+dy;if(X>=0&&X<w&&Y>=0&&Y<h&&pencil[Y*w+X]){ok=true;break}}if(ok)hits++}
+  if(trials<12||hits/trials<.80)return {reason:'none'};
+ }
  function smooth(p,closed,span=3){let q=[],N=p.length;for(let i=0;i<N;i++){if(!closed&&(i<span||i>=N-span)){q.push(p[i]);continue}const j=(i-span+N)%N,k=(i+span)%N,a=p[j],b=p[i],c=p[k],ux=b.x-a.x,uy=b.y-a.y,vx=c.x-b.x,vy=c.y-b.y,cos=(ux*vx+uy*vy)/(Math.hypot(ux,uy)*Math.hypot(vx,vy)||1);if(cos<.72){q.push(b);continue}let x=0,y=0,wt=0;for(let t=-span;t<=span;t++){const p0=p[(i+t+N)%N],m=span+1-Math.abs(t);x+=p0.x*m;y+=p0.y*m;wt+=m}q.push({x:x/wt,y:y/wt})}return q}
  function simplify(p,tol){if(p.length<3)return p.slice();const keep=new Uint8Array(p.length);keep[0]=keep[p.length-1]=1;const todo=[[0,p.length-1]];while(todo.length){let[a,b]=todo.pop(),u=p[a],v=p[b],dx=v.x-u.x,dy=v.y-u.y,l=dx*dx+dy*dy,max=tol*tol,k=-1;for(let i=a+1;i<b;i++){const q=p[i],t=l?Math.max(0,Math.min(1,((q.x-u.x)*dx+(q.y-u.y)*dy)/l)):0,e=(q.x-u.x-dx*t)**2+(q.y-u.y-dy*t)**2;if(e>max){max=e;k=i}}if(k>=0){keep[k]=1;todo.push([a,k],[k,b])}}return p.filter((_,i)=>keep[i])}
  function simplifyClosed(p,tol){let k=0,m=0;for(let i=1;i<p.length;i++){let v=(p[i].x-p[0].x)**2+(p[i].y-p[0].y)**2;if(v>m){m=v;k=i}}return [...simplify(p.slice(0,k+1),tol).slice(0,-1),...simplify(p.slice(k).concat(p[0]),tol).slice(0,-1)]}
@@ -185,17 +267,58 @@ function digital41Vectorize(rgba,w,h,reference,sensitivity=55,preferred='auto'){
  // of its ink width as extra fabric. Never infer a seam allowance.
  let strokeInset=0;
  if(kind==='drawn'){let widths=[];for(let i=0;i<outline.length;i+=Math.max(6,Math.floor(outline.length/110))){let p=outline[i],a=outline[(i+outline.length-5)%outline.length],b=outline[(i+5)%outline.length],dx=b.x-a.x,dy=b.y-a.y,L=Math.hypot(dx,dy);if(!L)continue;let nx=-dy/L,ny=dx/L,k=0;for(let j=1;j<=12;j++){let x=Math.floor(p.x+nx*j),y=Math.floor(p.y+ny*j);if(x<0||y<0||x>=w||y>=h||!barrier[y*w+x])break;k=j}if(k)widths.push(k)}widths.sort((a,b)=>a-b);strokeInset=Math.min(3,(widths[Math.floor(widths.length/2)]||2)*.5);}
- outline=smooth(outline,true,3);
+ outline=smooth(outline,true,kind==='drawn'?5:3);
  if(strokeInset)outline=outline.map((p,i)=>{let a=outline[(i+outline.length-4)%outline.length],b=outline[(i+4)%outline.length],dx=b.x-a.x,dy=b.y-a.y,L=Math.hypot(dx,dy)||1;return {x:p.x-dy/L*strokeInset,y:p.y+dx/L*strokeInset}});
- outline=simplifyClosed(outline,.8);if(outline.length>1600)outline=simplifyClosed(outline,1.4);if(outline.length>1800||outline.length<3)return {reason:'complex'};
+ outline=simplifyClosed(outline,kind==='drawn'?1.05:.8);if(outline.length>1600)outline=simplifyClosed(outline,1.4);if(outline.length>1800||outline.length<3)return {reason:'complex'};
  // Build a mask of internal ink, suppressing the already recovered border.
  // Keep crossing construction lines, centerlines, curves and isolated dots.
- const inner=morph(mask,Math.max(3,Math.ceil(strokeInset*2+1)),false),trace=new Uint8Array(n),Nmask=new Uint32Array(S);let inkCount=0;
- R.fill(0);G.fill(0);B.fill(0);
- for(let y=1;y<=h;y++){let r=0,g=0,b=0,n0=0;for(let x=1;x<=w;x++){let pix=(y-1)*w+x-1,j=pix*4,i=y*stride+x;if(mask[pix]){r+=rgba[j];g+=rgba[j+1];b+=rgba[j+2];n0++}R[i]=R[i-stride]+r;G[i]=G[i-stride]+g;B[i]=B[i-stride]+b;Nmask[i]=Nmask[i-stride]+n0}}
- for(let y=chosen.y0;y<=chosen.Y;y++)for(let x=chosen.x0;x<=chosen.X;x++){const i=y*w+x;if(!inner[i])continue;const j=i*4,x0=Math.max(0,x-radius),y0=Math.max(0,y-radius),X=Math.min(w,x+radius+1),Y=Math.min(h,y+radius+1),a=sum(Nmask,x0,y0,X,Y);if(a<12)continue;const mr=sum(R,x0,y0,X,Y)/a,mg=sum(G,x0,y0,X,Y)/a,mb=sum(B,x0,y0,X,Y)/a,dr=mr-rgba[j],dg=mg-rgba[j+1],db=mb-rgba[j+2],lum=.299*mr+.587*mg+.114*mb,dark=.299*dr+.587*dg+.114*db,chroma=Math.max(0,Math.max(rgba[j],rgba[j+1],rgba[j+2])-Math.min(rgba[j],rgba[j+1],rgba[j+2])-(Math.max(mr,mg,mb)-Math.min(mr,mg,mb))),v=Math.max(dark,chroma*.78,lum<115?-dark*.85:0);strength[i]=Math.min(255,Math.max(0,Math.round(v*3.5)));cleanInk[i]=+(v>=threshold);if(cleanInk[i])trace[i]=1}
- for(let y=chosen.y0;y<=chosen.Y;y++)for(let x=chosen.x0;x<=chosen.X;x++){let i=y*w+x;if(trace[i]&&cleanInk[i-1]+cleanInk[i+1]+cleanInk[i-w]+cleanInk[i+w]+cleanInk[i-w-1]+cleanInk[i-w+1]+cleanInk[i+w-1]+cleanInk[i+w+1]<2)trace[i]=cleanInk[i]=0;inkCount+=trace[i]}
+ const inner=morph(mask,Math.max(3,Math.ceil(strokeInset*2+1)),false),trace=new Uint8Array(n),weakExtra=new Uint8Array(n),cleanInk=pencil.slice(),strength=ridge.slice();let inkCount=0;
+ // Integrals are built only AFTER choosing a contour and only for its
+ // bounding box. Smaller patterns no longer allocate four full-photo grids.
+ const bx=chosen.x0,by=chosen.y0,BX=chosen.X+1,BY=chosen.Y+1,stride=BX-bx+1,S=stride*(BY-by+1);
+ const R=new Uint32Array(S),G=new Uint32Array(S),B=new Uint32Array(S),Nmask=new Uint32Array(S);
+ const sum=(A,x,y,X,Y)=>{x=Math.max(bx,x)-bx;y=Math.max(by,y)-by;X=Math.min(BX,X)-bx;Y=Math.min(BY,Y)-by;return A[Y*stride+X]-A[y*stride+X]-A[Y*stride+x]+A[y*stride+x]};
+ for(let y=1;y<BY-by+1;y++){let r=0,g=0,b=0,n0=0;for(let x=1;x<stride;x++){let pix=(by+y-1)*w+bx+x-1,j=pix*4,i=y*stride+x;if(mask[pix]){r+=rgba[j];g+=rgba[j+1];b+=rgba[j+2];n0++}R[i]=R[i-stride]+r;G[i]=G[i-stride]+g;B[i]=B[i-stride]+b;Nmask[i]=Nmask[i-stride]+n0}}
+ for(let y=chosen.y0;y<=chosen.Y;y++)for(let x=chosen.x0;x<=chosen.X;x++){const i=y*w+x;if(!inner[i])continue;const j=i*4,x0=Math.max(0,x-radius),y0=Math.max(0,y-radius),X=Math.min(w,x+radius+1),Y=Math.min(h,y+radius+1),a=sum(Nmask,x0,y0,X,Y);if(a<12)continue;const mr=sum(R,x0,y0,X,Y)/a,mg=sum(G,x0,y0,X,Y)/a,mb=sum(B,x0,y0,X,Y)/a,dr=mr-rgba[j],dg=mg-rgba[j+1],db=mb-rgba[j+2],lum=.299*mr+.587*mg+.114*mb,dark=.299*dr+.587*dg+.114*db,chroma=Math.max(0,Math.max(rgba[j],rgba[j+1],rgba[j+2])-Math.min(rgba[j],rgba[j+1],rgba[j+2])-(Math.max(mr,mg,mb)-Math.min(mr,mg,mb))),v=Math.max(dark,chroma*.78,lum<115?-dark*.85:0);strength[i]=Math.min(255,Math.max(0,Math.round(v*3.5)));cleanInk[i]=+(v>=threshold);if(cleanInk[i])trace[i]=1;else if(pencil[i]&&v>=Math.max(2,faint*.65))weakExtra[i]=1;if(trace[i]||weakExtra[i])strength[i]=Math.max(strength[i],ridge[i])}
+ // On cut paper, preserve strong color/ink centerlines instead of
+ // spreading them into neighboring faint responses. Add only independent
+ // weak strokes. Drawn contours may need all coherent graphite evidence.
+ if(kind==='drawn'){for(let i=0;i<n;i++)if(weakExtra[i])trace[i]=cleanInk[i]=1}
+ else{
+  const nearStrong=morph(trace,3,true),seenWeak=new Uint8Array(n);
+  for(let seed=0;seed<n;seed++){if(!weakExtra[seed]||seenWeak[seed])continue;let head=0,tail=1,attached=false;queue[0]=seed;seenWeak[seed]=1;
+   while(head<tail){const i=queue[head++];if(nearStrong[i])attached=true;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const j=i+dy*w+dx;if(weakExtra[j]&&!seenWeak[j]){seenWeak[j]=1;queue[tail++]=j}}}
+   if(!attached&&tail>=6)for(let k=0;k<tail;k++)trace[queue[k]]=cleanInk[queue[k]]=1;
+  }
+ }
+ const snapshot=trace.slice();
+ for(let y=chosen.y0;y<=chosen.Y;y++)for(let x=chosen.x0;x<=chosen.X;x++){let i=y*w+x;if(trace[i]&&snapshot[i-1]+snapshot[i+1]+snapshot[i-w]+snapshot[i+w]+snapshot[i-w-1]+snapshot[i-w+1]+snapshot[i+w-1]+snapshot[i+w+1]<2)trace[i]=cleanInk[i]=0;inkCount+=trace[i]}
  if(inkCount>chosen.area*.34)return {reason:'texture'};
+ // Geometry-oriented annotation filter (not OCR). Inspect disconnected ink
+ // components; small compact glyphs that form a nearby row are likely text.
+ // Keep long strokes, connected guides, isolated points and isolated short
+ // straight marks. Never remove all short marks indiscriminately.
+ const inkSeen=new Uint8Array(n),glyphs=[],refSide=reference.reduce((sum,p,i)=>sum+Math.hypot(p.x-reference[(i+1)%4].x,p.y-reference[(i+1)%4].y),0)/4;
+ const glyphMax=Math.max(11,Math.min(44,Math.min(chosen.X-chosen.x0,chosen.Y-chosen.y0)*.125,refSide*.19));
+ for(let y=chosen.y0;y<=chosen.Y;y++)for(let x=chosen.x0;x<=chosen.X;x++){
+  const seed=y*w+x;if(!trace[seed]||inkSeen[seed])continue;let head=0,tail=1,x0=x,X=x,y0=y,Y=y;queue[0]=seed;inkSeen[seed]=1;
+  while(head<tail){const i=queue[head++],u=i%w,v=(i/w)|0;x0=Math.min(x0,u);X=Math.max(X,u);y0=Math.min(y0,v);Y=Math.max(Y,v);
+   for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const j=i+dy*w+dx;if(trace[j]&&!inkSeen[j]){inkSeen[j]=1;queue[tail++]=j}}
+  }
+  const W=X-x0+1,H=Y-y0+1;
+  if(Math.max(W,H)<=glyphMax&&tail>=4&&glyphs.length<3000)glyphs.push({x:x0,y:y0,X,Y,W,H,p:queue.slice(0,tail),letter:Math.min(W,H)>=4&&Math.min(W,H)>=.26*Math.max(W,H)&&tail>=8&&tail/(W*H)<.85,drop:false});
+ }
+ // Only neighboring compact glyphs count as an annotation. A solitary dot,
+ // short line or tiny loop may instead be a legitimate registration mark.
+ glyphs.sort((a,b)=>a.x-b.x);
+ let excludedLabels=0;
+ for(let i=0;i<glyphs.length;i++){const a=glyphs[i];if(!a.letter)continue;for(let j=i+1;j<glyphs.length;j++){const b=glyphs[j];const dx=b.x-a.X;if(dx>glyphMax*.55)break;if(!b.letter)continue;const dy=Math.max(a.y-b.Y,b.y-a.Y,0),overlapY=Math.min(a.Y,b.Y)-Math.max(a.y,b.y)+1;
+   if(dx>=-glyphMax*.5&&dy<=glyphMax*.3&&overlapY>=Math.min(a.H,b.H)*.35&&Math.max(a.H,b.H)<=2.6*Math.min(a.H,b.H)){a.drop=b.drop=true}
+  }}
+ // Include punctuation/number strokes immediately adjoining a recognized cluster.
+ for(let i=0;i<glyphs.length;i++){const a=glyphs[i];if(!a.drop)continue;for(let j=i-1;j>=0&&a.x-glyphs[j].x<glyphMax*1.65;j--){const b=glyphs[j];if(!b.letter&&a.x-b.X<=glyphMax*.35&&Math.max(a.y-b.Y,b.y-a.Y,0)<=glyphMax*.25)b.drop=true}for(let j=i+1;j<glyphs.length&&glyphs[j].x-a.X<glyphMax*.4;j++){const b=glyphs[j];if(!b.letter&&Math.max(a.y-b.Y,b.y-a.Y,0)<=glyphMax*.25)b.drop=true}}
+ for(const a of glyphs)if(a.drop){excludedLabels++;for(const i of a.p)if(trace[i]){trace[i]=0;inkCount--}}
+
  // Display enhanced original pixels without altering coordinates or inventing missing strokes.
  const enhanced=new Uint8ClampedArray(n*4);for(let i=0;i<n;i++){const j=i*4;if(mask[i]){const dark=cleanInk[i]?Math.max(8,85-strength[i]*.32):Math.max(165,250-strength[i]*.8);enhanced[j]=enhanced[j+1]=enhanced[j+2]=dark;enhanced[j+3]=255}else{enhanced[j]=rgba[j];enhanced[j+1]=rgba[j+1];enhanced[j+2]=rgba[j+2];enhanced[j+3]=255}}
  // Zhang-Suen thinning with a fixed work bound. Only the selected bounding box.
@@ -218,12 +341,12 @@ function digital41Vectorize(rgba,w,h,reference,sensitivity=55,preferred='auto'){
  for(let i=0;i<paths.length;i++)if(!used[i]&&(!partner.has(i*2)||!partner.has(i*2+1)))joined.push(chain(i,!partner.has(i*2)));
  for(let i=0;i<paths.length;i++)if(!used[i])joined.push(chain(i,true));
  let vectors=[],totalPoints=0;
- for(const v of joined){if(v.p.length<6)continue;const pts=smooth(v.p.map(point),v.closed,3),p=v.closed?simplifyClosed(pts,.7):simplify(pts,.7);if(p.length<(v.closed?3:2))continue;
+ for(const v of joined){if(v.p.length<6)continue;const pts=smooth(v.p.map(point),v.closed,3),p=v.closed?simplifyClosed(pts,.7):simplify(pts,1.2);if(p.length<(v.closed?3:2))continue;
   let curved=!v.closed&&p.length>=3,sharp=false;for(let i=1;i<p.length-1;i++){const a=p[i-1],b=p[i],c=p[i+1],ux=b.x-a.x,uy=b.y-a.y,vx=c.x-b.x,vy=c.y-b.y,cos=(ux*vx+uy*vy)/(Math.hypot(ux,uy)*Math.hypot(vx,vy)||1);if(cos<.57){sharp=true;break}}
   if(totalPoints+p.length>16000||vectors.length>=500){limited=true;break}totalPoints+=p.length;vectors.push({p,closed:v.closed,curved:curved&&!sharp});
  }
  // Preserve isolated compact dots as geometric marks (not a guessed drill diameter).
  for(let i=0;i<n&&vectors.length<500;i++)if(trace[i]&&deg[i]===0){let count=0;const x=i%w,y=(i/w)|0;for(let v=-2;v<=2;v++)for(let u=-2;u<=2;u++){const j=(y+v)*w+x+u;if(j>=0&&j<n&&inner[j]&&cleanInk[j])count++}if(count>=5)vectors.push({p:[point(i)],closed:false,curved:false})}
- return {reason:'ok',kind,outline,paths:vectors,enhanced,limited,inkCount,strokeInset};
+ return {reason:'ok',kind,outline,paths:vectors,enhanced,limited,inkCount,strokeInset,excludedLabels};
 }
 `;
