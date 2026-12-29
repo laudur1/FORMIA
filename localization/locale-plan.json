@@ -1,0 +1,12 @@
+{
+  "enabled": ["es", "en", "fr", "pt", "de", "it"],
+  "planned": [
+    {"code": "ar", "name": "العربية", "direction": "rtl"},
+    {"code": "ru", "name": "Русский", "direction": "ltr"},
+    {"code": "hi", "name": "हिन्दी", "direction": "ltr"},
+    {"code": "zh-Hans", "name": "简体中文", "direction": "ltr"},
+    {"code": "tr", "name": "Türkçe", "direction": "ltr"}
+  ],
+  "activation": "blocked_until_complete_reviewed_catalog_and_runtime_verification",
+  "notes": "Do not activate partial dictionaries or translate user-entered project content. Verify RTL, localized validation messages, account language persistence, canvas labels, and Unicode-capable export paths before advertising support."
+}

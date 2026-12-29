@@ -1,8 +1,10 @@
+import { patchLanguagePreference36 } from './language-preference.mjs';
 import { makeApi } from './api.mjs';
 import { submit } from './submissions.mjs';
 import { eligible, message, reminderUntil } from './reminders.mjs';
 import atelier from './atelier.mjs';
 import { createHash } from 'node:crypto';
+let shellPreferenceCache36=null;
 const allowedGet=new Set(['config','diagnostic','verify','status','account','atelier','projects','project','backup_get','admin','retract_status']);
 const json=(body,status=200)=>Response.json(body,{status,headers:{'cache-control':'no-store','x-content-type-options':'nosniff'}});
 const error=(status,message,extra={})=>json({error:message,...extra},status);
@@ -59,9 +61,13 @@ export default {
   const headers=new Headers(response.headers);
   headers.delete('etag');headers.delete('content-length');headers.set('cache-control','no-cache');
   if(req.method==='HEAD')return new Response(null,{status:response.status,headers});
+  const assetTag=response.headers.get('etag');
+  let shellHtml;
+  if(assetTag&&shellPreferenceCache36?.etag===assetTag){shellHtml=shellPreferenceCache36.html;response.body?.cancel().catch(()=>{});}
+  else{shellHtml=patchLanguagePreference36(await response.text());if(assetTag)shellPreferenceCache36={etag:assetTag,html:shellHtml};}
   return new HTMLRewriter().on('script#formia-i18n',{element(element){
     element.replace('<script src="/i18n-extra.js?v=35"></script><script id="formia-i18n" src="/i18n-runtime.js?v=35"></script>',{html:true});
-  }}).transform(new Response(response.body,{status:response.status,headers}));
+  }}).transform(new Response(shellHtml,{status:response.status,headers}));
  },
  async scheduled(event,env,ctx){ctx.waitUntil(stateStub(env).fetch('https://internal.invalid/__scheduled').then(async r=>{if(!r.ok)throw Error('Recordatorios pendientes: '+r.status);}).catch(e=>console.error(e.message)));}
 };
