@@ -361,6 +361,42 @@ function repairDrawnOutline(initial){
   }
   if(!best)break;let {i,k,corner}=best;p=p.slice(i).concat(p.slice(0,i));p=[corner,...p.slice(k+1)];
  }
+
+ // Locate the actual vertex of two strokes, even when the filled-cell
+ // boundary rounds the intersection off. Search only around existing clear
+ // corners, maximize evidence on BOTH legs and bound physical displacement.
+ if(p.length>=12){
+ const move=Math.max(3,Math.min(27,refPixels*.082));
+ for(let i=0;i<p.length;i++){
+  const a=p[(i+p.length-1)%p.length],b=p[i],c=p[(i+1)%p.length],A=D(a,b),B=D(c,b);
+  if(Math.min(A,B)<Math.max(15,refPixels*.05))continue;
+  const ux=(b.x-a.x)/A,uy=(b.y-a.y)/A,vx=(c.x-b.x)/B,vy=(c.y-b.y)/B;
+  if(ux*vx+uy*vy>.90)continue;
+  // Do not turn a rounded apex into a pointed vertex: an abrupt turn
+  // must already exist in the evidence-backed input in this neighborhood.
+  let sharp=false;
+  for(let j=0;j<initial.length;j++){const q=initial[j];if(D(q,b)>move*1.45)continue;const a=initial[(j+initial.length-1)%initial.length],c=initial[(j+1)%initial.length],U=D(a,q),V=D(q,c);if(U>4&&V>4&&((q.x-a.x)*(c.x-q.x)+(q.y-a.y)*(c.y-q.y))/(U*V)<.79){sharp=true;break}}
+  if(!sharp)continue;
+  function merit(q){
+   const l=D(a,q),r=D(q,c);if(l<A*.50||r<B*.50||Math.abs(l+r-A-B)>move*.9)return -Infinity;
+   const k=Math.min(1,Math.max(50,refPixels*.25)/l),m=Math.min(1,Math.max(50,refPixels*.25)/r),a0={x:q.x+(a.x-q.x)*k,y:q.y+(a.y-q.y)*k},c0={x:q.x+(c.x-q.x)*m,y:q.y+(c.y-q.y)*m};
+   const e=support(a0,q,2),f=support(q,c0,2);if(e.ratio<.62||f.ratio<.62)return -Infinity;
+   return Math.min(e.ratio,f.ratio)*13+(e.ratio+f.ratio)*4+(e.strength+f.strength)*.16-(e.offset+f.offset)*1.05-D(b,q)*.025;
+  }
+  let original=merit(b),best=original,q=b;
+  for(let dx=-move;dx<=move;dx+=5)for(let dy=-move;dy<=move;dy+=5){if(Math.hypot(dx,dy)>move)continue;let v={x:b.x+dx,y:b.y+dy},score=merit(v);if(score>best){q=v;best=score}}
+  let q0=q;
+  for(let dx=-3;dx<=3;dx++)for(let dy=-3;dy<=3;dy++){let v={x:q0.x+dx,y:q0.y+dy};if(D(b,v)>move)continue;let score=merit(v);if(score>best){q=v;best=score}}
+  if(D(b,q)>.8&&best>original+.75&&Number.isFinite(best))p[i]=q;
+ }
+ // Small zigzags between long continuous segments are scan artifacts.
+ // Real corners/notches (larger turns) are kept and retain editable nodes.
+ for(let pass=0;pass<2;pass++)for(let i=p.length-1;i>=0;i--){if(p.length<5)break;
+  const a=p[(i+p.length-1)%p.length],b=p[i],c=p[(i+1)%p.length],A=D(a,b),B=D(b,c);
+  if(Math.min(A,B)>Math.max(9,refPixels*.072)||Math.max(A,B)<Math.max(25,refPixels*.12))continue;
+  if(((b.x-a.x)*(c.x-b.x)+(b.y-a.y)*(c.y-b.y))/(A*B||1)>.97&&segdist(b,a,c)<Math.max(2.2,Math.min(4.5,refPixels*.014)))p.splice(i,1);
+ }
+ }
  return simplifyClosed(p,Math.max(1.4,tol*.58));
 }
 
@@ -797,6 +833,185 @@ function cleanDrawnPaths(input, tracks){
   let p=regular(v.p,!!v.closed);if(p.length<2)continue;kept.push({p,closed:!!v.closed,curved:!v.closed&&p.length>2&&!straightGuides.includes(v)});
  }
  for(const v of dots){const a=v.p[0],x=Math.round(a.x),y=Math.round(a.y);let c=255,s=0,count=0;for(let j=-2;j<=2;j++)for(let i=-2;i<=2;i++)c=Math.min(c,pix(x+i,y+j));for(const d of [[-5,0],[5,0],[0,-5],[0,5],[-4,-4],[4,4],[4,-4],[-4,4]]){s+=pix(x+d[0],y+d[1]);count++}let dark=0,far=0;const threshold=(s/count+c)*.5;for(let j=-10;j<=10;j++)for(let i=-10;i<=10;i++)if(pix(x+i,y+j)<threshold){if(i*i+j*j<36)dark++;else far++}if(dark>=4&&far<Math.max(4,dark*.55)&&s/count-c>=28&&nearBoundary(a)>8&&!kept.some(k=>nearest(a,k.p)<9)&&!annotationRegions.some(r=>a.x>=r.x&&a.x<=r.X&&a.y>=r.y&&a.y<=r.Y))kept.push(v)}
+
+ // Final constrained junction pass. Recover topology, not just visible
+ // fragments. Shared endpoints are exact; curves never consume the leader
+ // past a construction intersection. All distances are in source pixels.
+ function completeJunctions(){
+  const near=Math.max(3,Math.min(8,refPixels*.023)), gap=Math.max(8,Math.min(27,refPixels*.085));
+  const len=v=>length(v.p), lineLike=v=>!v.closed&&v.p.length>=2&&len(v)>longLen*1.6&&v.p.every(q=>distance(q,v.p[0],v.p.at(-1))<near*.85);
+  const lineproj=(q,a,b)=>{const u=sub(b,a),t=clamp(dot(sub(q,a),u)/(dot(u,u)||1),0,1);return{x:a.x+u.x*t,y:a.y+u.y*t}};
+  const proj=(q,p)=>{let best=null;for(let i=1;i<p.length;i++){let z=lineproj(q,p[i-1],p[i]),d=D(z,q);if(!best||d<best.d)best={...z,d,i}}return best};
+  function ray(a,u,c,d){let v=sub(d,c),r=sub(c,a),den=u.x*v.y-u.y*v.x;if(Math.abs(den)<1e-7)return null;let t=(r.x*v.y-r.y*v.x)/den,b=(r.x*u.y-r.y*u.x)/den;return b>=-.005&&b<=1.005?{x:a.x+u.x*t,y:a.y+u.y*t,t}:null}
+  // A nearly collinear pair separated by a small scan break is a single
+  // editable guide. Do not combine parallel strokes with distinct axes.
+  function mergeClose(){
+   for(let pass=0;pass<8;pass++){let best=null;
+    for(let i=0;i<kept.length;i++){let a=kept[i];if(a.closed||a.p.length<2||len(a)<longLen)continue;
+     for(let j=i+1;j<kept.length;j++){let b=kept[j];if(b.closed||b.p.length<2||len(b)<minLen)continue;
+      for(const ah of [true,false])for(const bh of [true,false]){let A=endpoint(a,ah),B=endpoint(b,bh),d=D(A.a,B.a);if(d>gap)continue;let q=unit(sub(B.a,A.a)),m=-dot(A.u,B.u);if(m<(d<near?.975:.87)||d>.02&&(-dot(A.u,q)<.70||dot(B.u,q)<.70))continue;
+       let ev=d<near?{p:[],ratio:1}:bridge(A.a,B.a,Math.max(2,near*.65),.57);if(!ev)continue;let score=d+30*(1-m);if(!best||score<best.score)best={i,j,ah,bh,ev,score};
+      }
+     }
+    }
+    if(!best)break;let {i,j,ah,bh,ev}=best,a=kept[i],b=kept[j],pa=ah?[...a.p].reverse():a.p,pb=bh?b.p:[...b.p].reverse(),p=regular(pa.concat(ev.p,pb).filter((q,i,p)=>!i||D(q,p[i-1])>.01));kept[i]={...a,p,curved:p.length>2};kept.splice(j,1);
+   }
+  }
+  // Split diagonal-to-axis amalgamations at a strongly evidenced crossing
+  // when a separate stroke already enters the same junction.
+  for(let i=0;i<kept.length;i++){let v=kept[i];if(v.closed||v.p.length<3)continue;let p=v.p;
+   for(let j=1;j<p.length-1;j++){let a=p[j-1],b=p[j],c=p[j+1],u=unit(sub(b,a)),z=unit(sub(c,b));if(D(a,b)<longLen*.6||D(b,c)<longLen*.6||dot(u,z)>.955)continue;
+    let crossing=kept.some(o=>o!==v&&o.p.length>=2&&len(o)>longLen&&nearest(b,o.p)<near&&[o.p[0],o.p.at(-1)].some(q=>D(q,b)<near*2));
+    if(!crossing)continue;let pa=regular(p.slice(0,j+1)),pb=regular(p.slice(j));kept[i]={...v,p:pa,curved:pa.length>2};kept.push({...v,p:pb,curved:pb.length>2});break;
+   }
+  }
+  mergeClose();
+  // Extend a line up to its actual boundary when directional evidence
+  // continues past the extracted fragment. A free end with no ink stays free.
+  for(const g of kept.filter(lineLike)){
+   for(const head of [true,false]){let e=endpoint(g,head),u={x:-e.u.x,y:-e.u.y},hits=[];
+    for(let i=1;i<boundary.length;i++){let a=ray(e.a,u,boundary[i-1],boundary[i]);if(a&&a.t>.25&&a.t<Math.min(150,refPixels*.42))hits.push(a)}
+    hits.sort((a,b)=>a.t-b.t);let a=hits[0];if(!a)continue;
+    let ev=a.t<near?{ratio:1,p:[]}:bridge(e.a,a,Math.max(3,Math.min(9,near)),.68);
+    if(!ev)continue;let p=g.p.slice();if(head)p.unshift({x:a.x,y:a.y});else p.push({x:a.x,y:a.y});g.p=regular(p);g.curved=g.p.length>2;
+   }
+  }
+  for(const v of kept){if(v.closed||v.p.length!==3)continue;
+   for(const head of [true,false]){
+    let p=head?v.p:[...v.p].reverse(),a=p[0],b=p[1],c=p[2],L=D(b,c),l=D(a,b);if(l>Math.min(L*.52,gap*1.5)||L<minLen||nearBoundary(a)>gap*1.5)continue;
+    let u=unit(sub(b,c));if(dot(u,unit(sub(a,b)))>.91)continue;let hits=[];
+    for(let j=1;j<boundary.length;j++){let q=ray(b,u,boundary[j-1],boundary[j]);if(q&&q.t>1&&q.t<Math.min(gap*2.8,l*2.4+near))hits.push(q)}
+    hits.sort((a,b)=>a.t-b.t);let q=hits[0];if(!q)continue;const ev=bridge(b,q,Math.max(2,near*.56),.78);if(!ev||ev.strength<5.8)continue;
+    let z=[{x:q.x,y:q.y},c];v.p=head?z:z.reverse();v.curved=false;break;
+   }
+  }
+  // A shallow curve touching a long guide can disappear in the skeleton
+  // where their pencil strokes coincide. Reconstruct only to a second
+  // observed intersecting guide, never past that joint into an annotation.
+  for(const v of kept.slice()){
+   if(!v.curved||v.closed||v.p.length<3||len(v)<longLen)continue;
+   let best=null;
+   for(const reverse of [false,true]){
+    const p=reverse?[...v.p].reverse():v.p.slice(),dense=densePoints(p,3);
+    for(const g of kept.filter(lineLike)){if(g===v)continue;
+     const ax=unit(sub(g.p.at(-1),g.p[0]));let seed=-1,dir;
+     for(let i=Math.max(2,Math.floor(dense.length*.48));i<dense.length;i++){
+      let q=dense[i],d=nearest(q,g.p),t=unit(sub(q,dense[Math.max(0,i-4)]));
+      if(d<near*1.4&&Math.abs(dot(t,ax))>.77){seed=i;dir=dot(t,ax)>=0?ax:{x:-ax.x,y:-ax.y};break}
+     }
+     if(seed<0)continue;let a=dense[seed];
+     // The prior curve must actually approach the guide, rather than be
+     // a nearly parallel line sitting next to it.
+     if(Math.max(...dense.slice(0,seed).map(q=>nearest(q,g.p)))<near*2.5)continue;
+     for(const o of kept){if(o===v||o===g||o.closed||o.p.length<2||len(o)<longLen*1.5)continue;
+      for(const head of [true,false]){
+       const ep=endpoint(o,head),along=dot(sub(ep.a,a),dir),normal=nearest(ep.a,g.p);
+       if(along<near*2||along>Math.min(155,Math.max(refPixels*.36,(chosen.X-chosen.x0)*.29,(chosen.Y-chosen.y0)*.12))||normal>gap*1.3||Math.abs(dot(ep.u,dir))>.60)continue;
+       // Candidate actual junctions include the observed end and nearby
+       // directional-track samples on its continuation. Prefer a junction
+       // on the same side as the approaching curve, away from the guide.
+       const side=Math.sign((dense[0].x-g.p[0].x)*(-dir.y)+(dense[0].y-g.p[0].y)*dir.x)||1;
+       let targets=[ep.a],back={x:-ep.u.x,y:-ep.u.y};
+       for(const t of tracks){if(t.support<5||t.p.length<2||nearest(ep.a,t.p)>near+3)continue;
+        for(const q of densePoints(t.p,3)){let dx=sub(q,ep.a),u=dot(dx,back);if(u>=-near&&u<gap*1.2&&D(q,ep.a)<gap*1.35&&Math.abs(dx.x*back.y-dx.y*back.x)<near*1.8)targets.push(q)}
+       }
+       const normalSide=q=>side*((q.x-g.p[0].x)*(-dir.y)+(q.y-g.p[0].y)*dir.x);
+       targets=targets.filter(q=>normalSide(q)>Math.max(2,near*.60)&&normalSide(q)<gap*1.4&&dot(sub(q,a),dir)>near*2);
+       targets.sort((a,b)=>normalSide(b)-normalSide(a));
+       for(const q of targets.slice(0,12)){
+        let d=D(a,q),probe=bridge(a,q,Math.max(4,Math.min(14,Math.max(near*1.5,d*.14))),.65);if(!probe)continue;
+        // Reject a straight shortcut following the writing leader: the
+        // supported continuation has to return to the observed joint.
+        let rise=normalSide(q),traced=[a,...probe.p,q],close=traced.some(z=>nearest(z,g.p)<near);
+        if(!close||rise<near*.6||probe.strength<4.6)continue;
+        let m=0;for(let j=0;j<traced.length;j++)if(j>0&&j<traced.length-1)m=Math.max(m,distance(traced[j],a,q));
+        const score=probe.ratio*8+probe.strength*.22+rise*.035-D(q,ep.a)*.105+Math.min(2,m*.25);
+        if(!best||score>best.score)best={reverse,dense,seed,a,q,probe,o,head,score};
+       }
+      }
+     }
+    }
+   }
+   if(best){let {reverse,dense,seed,q,probe,o,head}=best;
+    let p=regular(dense.slice(0,seed+1).concat(probe.p,[q]));v.p=reverse?p.reverse():p;v.curved=v.p.length>2;
+    let op=o.p.slice(),tip=head?op[0]:op.at(-1);if(D(q,tip)>near*.8){if(head)op.unshift(q);else op.push(q)}else if(head)op[0]=q;else op[op.length-1]=q;o.p=op;
+    // Separate duplicate short continuation, while keeping other independent
+    // marks and actual arrowheads.
+    for(let j=kept.length-1;j>=0;j--){let b=kept[j];if(b===v||b===o||b.closed||b.p.length<2||len(b)>longLen*1.25)continue;
+     const samples=densePoints(b.p,3);
+     if(samples.filter(z=>nearest(z,v.p)<near*1.1||nearest(z,o.p)<near*.8).length/samples.length>.84)kept.splice(j,1)
+    }
+   }
+  }
+  // Restore the shared origin of a straight and curved branch that
+  // genuinely run together briefly before separating. Never extend a
+  // curve across a clean blank area.
+  for(const v of kept){if(!v.curved||v.closed||v.p.length<3||len(v)<longLen)continue;
+   for(const head of [true,false]){let p=head?v.p:[...v.p].reverse(),e=endpoint({p},true),best=null;
+    for(const o of kept.filter(lineLike)){if(o===v||nearest(e.a,o.p)>gap*1.6)continue;
+     for(const q of [o.p[0],o.p.at(-1)]){let d=D(q,e.a),dir=unit(sub(q,e.a));if(d<.02||d>Math.min(195,Math.max(refPixels*.63,(chosen.X-chosen.x0)*.43,(chosen.Y-chosen.y0)*.31))||nearBoundary(q)<near*1.6)continue;
+      const proj0=proj(q,p);
+      if(proj0&&proj0.i===1&&proj0.d<near&&d<gap*1.65&&dot(dir,e.u)>.40){let score=6-proj0.d*.1;if(!best||score>best.score)best={q,probe:{p:[]},score,trim:true};continue}
+      if(d<near*1.4){let score=5-d*.1;if(!best||score>best.score)best={q,probe:{p:[]},score,trim:true};continue}
+      if(nearest(e.a,o.p)>near*1.8)continue;
+      if(dot(dir,e.u)>-.78)continue;
+      let probe=bridge(e.a,q,Math.max(3,near),.76);if(!probe)continue;
+      let score=3+probe.ratio-d*.003;if(!best||score>best.score)best={q,probe,score,trim:false};
+     }
+    }
+    if(best){let q=regular([best.q,...best.probe.p.slice().reverse(),...p.slice(best.trim?1:0)].filter((x,i,a)=>!i||D(x,a[i-1])>.02));v.p=head?q:q.reverse()}
+   }
+  }
+  // Snap short end gaps to an actual intersection, not to an arbitrary
+  // nearby parallel line. Preserve exact shared positions.
+  for(const v of kept){if(v.closed||v.p.length<2||len(v)<minLen)continue;
+   for(const head of [true,false]){
+    const e=endpoint(v,head),u={x:-e.u.x,y:-e.u.y};let hits=[];
+    for(const other of kept){if(other===v||other.p.length<2||len(other)<minLen)continue;
+     for(let i=1;i<other.p.length;i++){let q=ray(e.a,u,other.p[i-1],other.p[i]);if(q&&q.t>=-near*.25&&q.t<=near*1.65&&Math.abs(dot(u,unit(sub(other.p[i],other.p[i-1]))))<.87)hits.push(q)}
+    }
+    for(let i=1;i<boundary.length;i++){let q=ray(e.a,u,boundary[i-1],boundary[i]);if(q&&q.t>=-near*.25&&q.t<near*(lineLike(v)?2.2:1.65))hits.push(q)}
+    hits.sort((a,b)=>Math.abs(a.t)-Math.abs(b.t));let q=hits[0];if(!q)continue;let p=v.p.slice();if(head)p[0]={x:q.x,y:q.y};else p[p.length-1]={x:q.x,y:q.y};if(D(p[0],p.at(-1))>.01)v.p=p;
+   }
+  }
+  mergeClose();
+  // Join overlapping pieces of one continuous stroke at their common
+  // direction. Trim an overlap rather than drawing the same line twice.
+  for(let pass=0;pass<9;pass++){
+   let best=null;
+   for(let i=0;i<kept.length;i++){let a=kept[i];if(a.closed||a.p.length<2||len(a)<longLen)continue;
+    for(let j=0;j<kept.length;j++){let b=kept[j];if(j===i||b.closed||b.p.length<2||len(b)<minLen)continue;
+     for(const revA of [true,false])for(const revB of [true,false]){
+      let p=revA?[...a.p].reverse():a.p,q=revB?[...b.p].reverse():b.p,z=proj(q[0],p);if(!z||z.d>near*.80)continue;
+      let tail=[z,...p.slice(z.i)],L=length(tail);if(L>Math.min(gap*2.3,len(b)*.65)||L<.05)continue;
+      let dir=unit(sub(p[z.i],p[z.i-1])),dir2=endpoint({p:q},true).u;
+      if(dot(dir,dir2)<.97)continue;
+      let samples=densePoints(tail,3),cover=samples.filter(x=>nearest(x,q)<Math.max(2.5,near*.60)).length/samples.length;
+      if(cover<.73)continue;
+      let combined=regular(p.slice(0,z.i).concat(q));if(combined.length<2||length(combined)<Math.max(len(a),len(b))*.95)continue;
+      const score=cover*6+Math.min(3,L*.05)-z.d*.45;if(!best||score>best.score)best={i,j,p:combined,score};
+     }
+    }
+   }
+   if(!best)break;kept[best.i]={...kept[best.i],p:best.p,curved:best.p.length>2};kept.splice(best.j,1);
+  }
+  // Remove a raster spur that goes back to its own point. Preserve true
+  // angular changes and the distinct endpoints of short construction marks.
+  for(const v of kept){if(v.closed||v.p.length<4||len(v)<longLen*2)continue;let p=v.p.slice();
+   for(let i=1;i<p.length-1;i++){
+    let a=p[i-1],b=p[i],c=p[i+1],A=D(a,b),B=D(b,c);
+    if(A<gap&&B<gap&&D(a,c)<near*1.15&&dot(unit(sub(b,a)),unit(sub(c,b)))<-.5){p.splice(i,2);i=Math.max(0,i-2)}
+   }
+   if(p.length>=2){v.p=p;v.curved=p.length>2}
+  }
+  for(let j=kept.length-1;j>=0;j--){let v=kept[j];if(!v.closed&&v.p.length>=2&&len(v)<minLen*.82&&exteriorLeader(v))kept.splice(j,1)}
+  // Suppress small duplicated strokes only when their samples coincide
+  // with a longer recovered branch; real darts/parallel guides remain.
+  for(let i=kept.length-1;i>=0;i--){let a=kept[i];if(a.closed||a.p.length<2)continue;let q=densePoints(a.p,3),L=len(a);
+   if(kept.some(b=>a!==b&&!b.closed&&b.p.length>=2&&len(b)>L*1.45&&q.filter(z=>nearest(z,b.p)<Math.max(3.2,near*.68)).length/q.length>.86))kept.splice(i,1)
+  }
+ }
+ completeJunctions();
  // Clip only to the actual closed polygon, including exact intersections.
  const clipped=[];
  for(const v of kept){if(v.closed||v.p.length===1){clipped.push(v);continue}

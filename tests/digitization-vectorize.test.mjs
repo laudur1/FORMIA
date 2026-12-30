@@ -68,3 +68,22 @@ const clean=vectorize(im.a,w,h,ref);
 assert.equal(clean.reason,'ok');assert(clean.paths.some(v=>!v.closed&&Math.min(...v.p.map(q=>q.x))<268&&Math.max(...v.p.map(q=>q.x))>482&&v.p.every(q=>Math.abs(q.y-270)<4)),'collinear scan fragments joined into a clean continuous guide');
 assert(clean.paths.some(v=>v.curved),'curve remains distinct from straight guide');
 console.log('PASS short compatible cracks joined without flattening curves');
+
+// A shallow internal branch touches a transverse guide and meets a
+// longitudinal guide at a separate real point. Preserve both geometry
+// families and the genuine stepped edge, despite a tiny scan break.
+im=image([245,244,239]);
+im.path([[240,105],[460,85],[590,230],[570,500],[270,505],[270,453],[248,453],[240,105]],[42,42,42],2,true);
+im.line([240,260],[585,260],[50,50,50],1);
+im.line([395,120],[395,480],[50,50,50],1);
+im.line([520,249],[510,500],[50,50,50],1);
+im.line([330,117],[395,260],[50,50,50],1);
+const shallow=Array.from({length:71},(_,i)=>{const t=i/70,u=1-t;return [u*u*u*330+3*u*u*t*367+3*u*t*t*458+t*t*t*520,u*u*u*117+3*u*u*t*270+3*u*t*t*283+t*t*t*249]});
+im.path(shallow,[55,55,55],1);
+const topology=vectorize(im.a,w,h,ref);
+assert.equal(topology.reason,'ok');
+assert(topology.paths.some(v=>v.curved&&Math.min(...v.p.map(q=>q.y))<150&&Math.max(...v.p.map(q=>q.x))>475),'continuous internal curve recovered');
+const borderDistance=q=>Math.min(...topology.outline.map((a,i)=>{const b=topology.outline[(i+1)%topology.outline.length],dx=b.x-a.x,dy=b.y-a.y,t=Math.max(0,Math.min(1,((q.x-a.x)*dx+(q.y-a.y)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(q.x-a.x-t*dx,q.y-a.y-t*dy)}));
+assert(topology.paths.some(v=>v.p.length>=2&&Math.abs(v.p[0].y-260)<8&&Math.abs(v.p.at(-1).y-260)<8&&Math.abs(v.p[0].x-v.p.at(-1).x)>320&&borderDistance(v.p[0])<.01&&borderDistance(v.p.at(-1))<.01),'transverse guide reaches both boundaries');
+assert(topology.outline.some(q=>Math.abs(q.x-270)<7&&Math.abs(q.y-453)<7),'genuine edge step preserved');
+console.log('PASS intersecting curve, transverse guide and actual contour step');

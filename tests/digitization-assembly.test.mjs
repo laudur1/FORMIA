@@ -27,3 +27,19 @@ console.log('PASS enlarged dual views, independent arrows and zoom, automatic sq
 
 assert(html.includes('function maybeAuto()')&&html.includes('resultCurves++')&&html.includes('splineV22:true')&&html.includes('vectorCache?.key===key'));
 console.log('PASS automated vectorization, native curves and cached scale changes, no tracing controls');
+
+// The new node pass preserves original coordinates, links exactly at
+// intersections and leaves non-intersecting lines alone. The solid/editable
+// flag is limited to newly digitalized construction traces.
+const joinsStart=html.indexOf('function digital46JoinNodes(paths)');
+const joinsEnd=html.indexOf('function digital34Geometry(',joinsStart);
+assert(joinsStart>=0&&joinsEnd>joinsStart);
+const joinContext=vm.createContext({});
+vm.runInContext(html.slice(joinsStart,joinsEnd),joinContext);
+const joins=vm.runInContext("digital46JoinNodes([{p:[{x:0,y:0},{x:10,y:0}],closed:false},{p:[{x:5,y:-4},{x:5,y:6}],closed:false},{p:[{x:0,y:8},{x:10,y:8}],closed:false}])",joinContext);
+assert.equal(joins[0].p.length,3);assert.equal(joins[1].p.length,3);assert.equal(joins[2].p.length,2);
+assert.equal(joins[0].p[1].x,5);assert.equal(joins[0].p[1].y,0);
+assert.equal(joins[1].p[1].x,5);assert.equal(joins[1].p[1].y,0);
+assert(html.includes("o.digitalTrace46=true;if(o.p.length===2)o.t='line'"));
+assert(html.includes("!o.digitalTrace46&&o.source!=null&&owners.has(o.source)"));
+console.log('PASS exact intersection nodes, solid construction and scoped editability');
