@@ -61,5 +61,40 @@ export function patchTrialShell(html){
      }
    }catch{/* Measurement must never block account creation. */}
  `);
+ // Consent applies only to the PayPal order opened in this tab.
+ const payCopy=['Opcional: permito que Google Ads use cookies e identificadores de clic para medir esta suscripción y su importe.','Optional: allow Google Ads to use cookies and click IDs to measure this subscription and its value.','Facultatif : autoriser Google Ads à mesurer cet abonnement et son montant avec des cookies et identifiants de clic.','Opcional: permitir que o Google Ads use cookies e IDs de clique para medir esta assinatura e seu valor.','Optional: Google Ads darf dieses Abo und seinen Wert mit Cookies und Klick-IDs messen.','Facoltativo: consenti a Google Ads di misurare questo abbonamento e il suo valore con cookie e ID clic.'];
+ replace('window.FORMIA_I18N={','window.FORMIA_I18N={'+JSON.stringify(payCopy[0])+':'+JSON.stringify(payCopy.slice(1))+',');
+ const payButton='<div class="bar"><button id="pay"';
+ replace(payButton,'<label id="adsPayLabel" style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" autocomplete="off" id="adsPayConsent" style="width:auto;flex:none"><span>'+payCopy[0]+'</span></label>'+payButton);
+ replace("$('pay').hidden=!me.paymentConfigured;", "$('pay').hidden=!me.paymentConfigured;if($('adsPayLabel'))$('adsPayLabel').style.display=$('pay').hidden||$('pay').disabled?'none':'flex';");
+ replace("location.assign(result.approvalUrl)",`
+   try{
+     sessionStorage.removeItem('formAdsPayment');
+     if($('adsPayConsent')?.checked && location.hostname==='form.lvdv.workers.dev'){
+       const token=new URL(result.approvalUrl).searchParams.get('token');
+       if(token)sessionStorage.setItem('formAdsPayment',JSON.stringify({token,tx:crypto.randomUUID(),expires:Date.now()+10800000}));
+     }
+   }catch{}
+   location.assign(result.approvalUrl)`);
+ const paid="if(result.ok===true&&me.access){clearPayQuery()";
+ replace(paid,paid+`;
+   try{
+     const consent=JSON.parse(sessionStorage.getItem('formAdsPayment')||'null');
+     if(consent?.token===orderId && consent.tx && consent.expires>Date.now() && result.valid_until && !me.owner && location.hostname==='form.lvdv.workers.dev' && new URL(location.href).searchParams.get('open')!=='admin'){
+       sessionStorage.removeItem('formAdsPayment');
+       const id='AW-18554808819',queue=window.formSignupLayer=window.formSignupLayer||[];
+       function tag(){queue.push(arguments)}
+       const safePage={page_location:location.origin+'/',page_referrer:''};
+       if(!document.getElementById('formSignupTag')){
+         tag('js',new Date());
+         tag('config',id,{send_page_view:false,allow_enhanced_conversions:false,allow_ad_personalization_signals:false,...safePage});
+         const script=document.createElement('script');
+         script.id='formSignupTag';script.async=true;script.referrerPolicy='origin';
+         script.src='https://www.googletagmanager.com/gtag/js?id='+id+'&l=formSignupLayer';
+         document.head.appendChild(script);
+       }
+       tag('event','conversion',{send_to:id+'/6e-eCKTruNYdEPPTz49F',transaction_id:consent.tx,value:150,currency:'USD',...safePage});
+     }
+   }catch{/* Never interrupt access after payment. */}`);
  return html;
 }
