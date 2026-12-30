@@ -91,6 +91,16 @@ export function patchTrialShell(html){
          const script=document.createElement('script');
          script.id='formSignupTag';script.async=true;script.referrerPolicy='origin';
          script.src='https://www.googletagmanager.com/gtag/js?id='+id+'&l=formSignupLayer';
+         // Retry only the failed library request. Keep the original event in the queue.
+         script.onerror=()=>{
+           script.onerror=null;
+           setTimeout(()=>{
+             if(document.getElementById('formSignupTag')!==script || Date.now()>=consent.expires)return;
+             const retry=document.createElement('script');
+             retry.id=script.id;retry.async=true;retry.referrerPolicy='origin';retry.src=script.src;
+             script.replaceWith(retry);
+           },2000);
+         };
          document.head.appendChild(script);
        }
        tag('event','conversion',{send_to:id+'/6e-eCKTruNYdEPPTz49F',transaction_id:consent.tx,value:150,currency:'USD',...safePage});
