@@ -1005,6 +1005,19 @@ function cleanDrawnPaths(input, tracks){
    if(p.length>=2){v.p=p;v.curved=p.length>2}
   }
   for(let j=kept.length-1;j>=0;j--){let v=kept[j];if(!v.closed&&v.p.length>=2&&len(v)<minLen*.82&&exteriorLeader(v))kept.splice(j,1)}
+  // Tiny single-ended handwriting remnants near an edge may cling to
+  // the middle of a guide. Keep actual edge notches, connected branches
+  // and arrowheads at the end of a guide.
+  for(let j=kept.length-1;j>=0;j--){
+   const v=kept[j];if(v.closed||v.p.length!==2||len(v)>Math.max(5,minLen*.47))continue;
+   const a=v.p[0],b=v.p[1],L=len(v);
+   if(Math.min(nearBoundary(a),nearBoundary(b))<near*1.5||Math.min(nearBoundary(a),nearBoundary(b))>Math.max(16,refPixels*.16))continue;
+   const guides=kept.filter(o=>o!==v&&!o.closed&&o.p.length>=2&&len(o)>longLen*1.5);
+   const attached=(q)=>guides.some(o=>nearest(q,o.p)<Math.max(.7,near*.14));
+   const end=(q)=>guides.some(o=>Math.min(D(q,o.p[0]),D(q,o.p.at(-1)))<Math.max(3,near));
+   if(end(a)||end(b))continue;
+   if(attached(a)!==attached(b)&&Math.max(...[a,b].map(q=>Math.min(...guides.map(o=>nearest(q,o.p)))))>Math.max(1.3,L*.4))kept.splice(j,1);
+  }
   // Suppress small duplicated strokes only when their samples coincide
   // with a longer recovered branch; real darts/parallel guides remain.
   for(let i=kept.length-1;i>=0;i--){let a=kept[i];if(a.closed||a.p.length<2)continue;let q=densePoints(a.p,3),L=len(a);
