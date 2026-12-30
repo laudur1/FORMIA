@@ -55,3 +55,16 @@ assert.notEqual(vectorize(faintPhoto(false),w,h,ref).reason,'ok','illumination a
 console.log('PASS faint graphite, lighting differences, outside leaders and inside handwritten labels');
 assert.notEqual(vectorize(faintPhoto(true,true),w,h,ref).reason,'ok','partial enclosed construction cell must not be accepted as full mold');
 console.log('PASS incomplete outer contour rejected instead of exporting a construction cell');
+assert(faint.annotationRegions.some(r=>r.x<430&&r.X>430&&r.y<421&&r.Y>421),'interior handwriting crop preserved');
+assert(faint.annotationRegions.some(r=>r.X>545&&r.y<383&&r.Y>383),'exterior measurement crop preserved even near leader');
+assert.equal(a.annotationRegions.length,0,'clear guide lines and isolated dot are not interpreted as handwriting');
+console.log('PASS annotation crops kept separately from CAD geometry');
+
+// A thin, nearly continuous straight guide with a sub-pixel/short scan break.
+im=image([246,245,240]);im.path([[235,90],[520,90],[520,505],[235,505]],[55,55,55],2,true);
+im.line([260,270],[371,270],[55,55,55],1);im.line([375,270],[490,270],[55,55,55],1);
+im.path(Array.from({length:52},(_,i)=>[270+210*i/51,370-43*Math.sin(i/51*Math.PI)]),[55,55,55],1);
+const clean=vectorize(im.a,w,h,ref);
+assert.equal(clean.reason,'ok');assert(clean.paths.some(v=>!v.closed&&Math.min(...v.p.map(q=>q.x))<268&&Math.max(...v.p.map(q=>q.x))>482&&v.p.every(q=>Math.abs(q.y-270)<4)),'collinear scan fragments joined into a clean continuous guide');
+assert(clean.paths.some(v=>v.curved),'curve remains distinct from straight guide');
+console.log('PASS short compatible cracks joined without flattening curves');

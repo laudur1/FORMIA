@@ -263,13 +263,51 @@ function digital41Vectorize(rgba,w,h,reference,sensitivity=55,preferred='auto'){
  function smooth(p,closed,span=3){let q=[],N=p.length;for(let i=0;i<N;i++){if(!closed&&(i<span||i>=N-span)){q.push(p[i]);continue}const j=(i-span+N)%N,k=(i+span)%N,a=p[j],b=p[i],c=p[k],ux=b.x-a.x,uy=b.y-a.y,vx=c.x-b.x,vy=c.y-b.y,cos=(ux*vx+uy*vy)/(Math.hypot(ux,uy)*Math.hypot(vx,vy)||1);if(cos<.72){q.push(b);continue}let x=0,y=0,wt=0;for(let t=-span;t<=span;t++){const p0=p[(i+t+N)%N],m=span+1-Math.abs(t);x+=p0.x*m;y+=p0.y*m;wt+=m}q.push({x:x/wt,y:y/wt})}return q}
  function simplify(p,tol){if(p.length<3)return p.slice();const keep=new Uint8Array(p.length);keep[0]=keep[p.length-1]=1;const todo=[[0,p.length-1]];while(todo.length){let[a,b]=todo.pop(),u=p[a],v=p[b],dx=v.x-u.x,dy=v.y-u.y,l=dx*dx+dy*dy,max=tol*tol,k=-1;for(let i=a+1;i<b;i++){const q=p[i],t=l?Math.max(0,Math.min(1,((q.x-u.x)*dx+(q.y-u.y)*dy)/l)):0,e=(q.x-u.x-dx*t)**2+(q.y-u.y-dy*t)**2;if(e>max){max=e;k=i}}if(k>=0){keep[k]=1;todo.push([a,k],[k,b])}}return p.filter((_,i)=>keep[i])}
  function simplifyClosed(p,tol){let k=0,m=0;for(let i=1;i<p.length;i++){let v=(p[i].x-p[0].x)**2+(p[i].y-p[0].y)**2;if(v>m){m=v;k=i}}return [...simplify(p.slice(0,k+1),tol).slice(0,-1),...simplify(p.slice(k).concat(p[0]),tol).slice(0,-1)]}
+ // A raster stair is not a real corner. Fair the centerline at a scale
+ // larger than a pixel, while retaining corners that persist at two scales
+ // and keeping each sample within a bounded distance of the observed edge.
+ const refPixels=reference.reduce((a,p,i)=>a+Math.hypot(p.x-reference[(i+1)%4].x,p.y-reference[(i+1)%4].y),0)/4;
+ const fitTol=Math.max(1.2,Math.min(3.0,refPixels*.014)),gapLimit=Math.max(4,Math.min(8,refPixels*.06));
+ function fairContour(p){
+  const N=p.length;if(N<28)return p.slice();
+  const span=Math.max(4,Math.min(12,Math.round(refPixels*.05)));
+  const get=i=>p[(i+N*2)%N],V=(a,b)=>({x:b.x-a.x,y:b.y-a.y}),cos=(a,b)=>(a.x*b.x+a.y*b.y)/(Math.hypot(a.x,a.y)*Math.hypot(b.x,b.y)||1);
+  const q=p.map((b,i)=>{
+   const a=get(i-span),c=get(i+span),a2=get(i-2*span),c2=get(i+2*span);
+   // Real corners turn in the same direction at both scales. Local pixel
+   // steps and short hooks do not meet both conditions.
+   const u=V(a,b),v=V(b,c),U=V(a2,b),W=V(b,c2),turn=(u.x*v.y-u.y*v.x)*(U.x*W.y-U.y*W.x);
+   if(turn>0&&cos(u,v)<.40&&cos(U,W)<.68&&Math.hypot(u.x,u.y)>span*.45&&Math.hypot(v.x,v.y)>span*.45)return b;
+   let x=0,y=0,weight=0;
+   for(let j=-span;j<=span;j++){const w=span+1-Math.abs(j),r=get(i+j);x+=w*r.x;y+=w*r.y;weight+=w}
+   x/=weight;y/=weight;const d=Math.hypot(x-b.x,y-b.y),k=Math.min(1,fitTol/Math.max(d,1e-7));
+   return {x:b.x+(x-b.x)*k,y:b.y+(y-b.y)*k};
+  });
+  return q;
+ }
+ // Interpolate only gentle turns of the simplified outline. Keep straight
+ // spans exactly straight and preserve corners; do not extrapolate outside
+ // the measured trace. The CAD pattern remains a closed editable polygon.
+ function fairSamples(p){
+  let q=[],N=p.length;if(N<5||N>550)return p;
+  const near=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+  const vec=(a,b)=>({x:b.x-a.x,y:b.y-a.y}),dot=(a,b)=>(a.x*b.x+a.y*b.y)/(Math.hypot(a.x,a.y)*Math.hypot(b.x,b.y)||1);
+  for(let i=0;i<N;i++){const a=p[(i+N-1)%N],b=p[i],c=p[(i+1)%N],d=p[(i+2)%N],u=vec(a,b),v=vec(b,c),t=vec(c,d),l=near(b,c);
+   q.push(b);if(l<5||l>refPixels*.75||dot(u,v)<.78||dot(v,t)<.78)continue;
+   const bend=Math.max(Math.abs(u.x*v.y-u.y*v.x)/(Math.hypot(u.x,u.y)*Math.hypot(v.x,v.y)||1),Math.abs(v.x*t.y-v.y*t.x)/(Math.hypot(v.x,v.y)*Math.hypot(t.x,t.y)||1));
+   if(bend<.065)continue;const m1=vec(a,c),m2=vec(b,d),L1=Math.hypot(m1.x,m1.y)||1,L2=Math.hypot(m2.x,m2.y)||1,steps=Math.min(4,Math.max(2,Math.ceil(l/7))),extra=[];let safe=true;
+   for(let j=1;j<steps;j++){let f=j/steps,f2=f*f,f3=f2*f,a0=2*f3-3*f2+1,a1=f3-2*f2+f,a2=-2*f3+3*f2,a3=f3-f2,x=a0*b.x+a2*c.x+l*(a1*m1.x/L1+a3*m2.x/L2),y=a0*b.y+a2*c.y+l*(a1*m1.y/L1+a3*m2.y/L2);
+    if(Math.hypot(x-b.x-f*v.x,y-b.y-f*v.y)>fitTol*.8){safe=false;break}extra.push({x,y})
+   }if(safe)q.push(...extra);
+  }return q.length<=1600?q:p;
+ }
  // Estimate the center of a drawn contour rather than treating the outside
  // of its ink width as extra fabric. Never infer a seam allowance.
  let strokeInset=0;
  if(kind==='drawn'){let widths=[];for(let i=0;i<outline.length;i+=Math.max(6,Math.floor(outline.length/110))){let p=outline[i],a=outline[(i+outline.length-5)%outline.length],b=outline[(i+5)%outline.length],dx=b.x-a.x,dy=b.y-a.y,L=Math.hypot(dx,dy);if(!L)continue;let nx=-dy/L,ny=dx/L,k=0;for(let j=1;j<=12;j++){let x=Math.floor(p.x+nx*j),y=Math.floor(p.y+ny*j);if(x<0||y<0||x>=w||y>=h||!barrier[y*w+x])break;k=j}if(k)widths.push(k)}widths.sort((a,b)=>a-b);strokeInset=Math.min(3,(widths[Math.floor(widths.length/2)]||2)*.5);}
  outline=smooth(outline,true,kind==='drawn'?5:3);
  if(strokeInset)outline=outline.map((p,i)=>{let a=outline[(i+outline.length-4)%outline.length],b=outline[(i+4)%outline.length],dx=b.x-a.x,dy=b.y-a.y,L=Math.hypot(dx,dy)||1;return {x:p.x-dy/L*strokeInset,y:p.y+dx/L*strokeInset}});
- outline=simplifyClosed(outline,kind==='drawn'?1.05:.8);if(outline.length>1600)outline=simplifyClosed(outline,1.4);if(outline.length>1800||outline.length<3)return {reason:'complex'};
+ outline=kind==='drawn'?fairSamples(simplifyClosed(fairContour(outline),fitTol)):simplifyClosed(outline,.8);if(outline.length>1600)outline=simplifyClosed(outline,1.4);if(outline.length>1800||outline.length<3)return {reason:'complex'};
  // Build a mask of internal ink, suppressing the already recovered border.
  // Keep crossing construction lines, centerlines, curves and isolated dots.
  const inner=morph(mask,Math.max(3,Math.ceil(strokeInset*2+1)),false),trace=new Uint8Array(n),weakExtra=new Uint8Array(n),cleanInk=pencil.slice(),strength=ridge.slice();let inkCount=0;
@@ -319,6 +357,30 @@ function digital41Vectorize(rgba,w,h,reference,sensitivity=55,preferred='auto'){
  for(let i=0;i<glyphs.length;i++){const a=glyphs[i];if(!a.drop)continue;for(let j=i-1;j>=0&&a.x-glyphs[j].x<glyphMax*1.65;j--){const b=glyphs[j];if(!b.letter&&a.x-b.X<=glyphMax*.35&&Math.max(a.y-b.Y,b.y-a.Y,0)<=glyphMax*.25)b.drop=true}for(let j=i+1;j<glyphs.length&&glyphs[j].x-a.X<glyphMax*.4;j++){const b=glyphs[j];if(!b.letter&&Math.max(a.y-b.Y,b.y-a.Y,0)<=glyphMax*.25)b.drop=true}}
  for(const a of glyphs)if(a.drop){excludedLabels++;for(const i of a.p)if(trace[i]){trace[i]=0;inkCount--}}
 
+ // Keep candidate handwriting regions, including notes just outside the
+ // piece. They are separate from geometry and are passed to the OCR layer.
+ // A small candidate is evidence, not an asserted character or measurement.
+ const textBoxes=[],labelSeen=new Uint8Array(n),labelOuter=morph(mask,3,true),labelInner=morph(mask,3,false),labelPad=Math.max(18,Math.min(145,Math.round(refPixels*.85))),labelMax=Math.max(15,Math.min(56,glyphMax*1.6));
+ const lx=Math.max(2,bx-labelPad),ly=Math.max(2,by-labelPad),lX=Math.min(w-3,BX+labelPad),lY=Math.min(h-3,BY+labelPad);
+ const labelPixel=i=>pencil[i]&&!blocked[i]&&!(labelOuter[i]&&!labelInner[i]);
+ function labelNear(c){if(inside(outline,c.x,c.y))return true;let best=Infinity;for(let i=0;i<outline.length;i++){const a=outline[i],b=outline[(i+1)%outline.length],dx=b.x-a.x,dy=b.y-a.y,L=dx*dx+dy*dy,t=Math.max(0,Math.min(1,((c.x-a.x)*dx+(c.y-a.y)*dy)/(L||1)));best=Math.min(best,(c.x-a.x-dx*t)**2+(c.y-a.y-dy*t)**2)}return best<labelPad*labelPad}
+ for(let y=ly;y<=lY;y++)for(let x=lx;x<=lX;x++){let seed=y*w+x;if(labelSeen[seed]||!labelPixel(seed))continue;let head=0,tail=1,x0=x,y0=y,X=x,Y=y,sx=0,sy=0,sxx=0,syy=0,sxy=0;queue[0]=seed;labelSeen[seed]=1;
+  while(head<tail){let i=queue[head++],u=i%w,v=(i/w)|0;x0=Math.min(x0,u);X=Math.max(X,u);y0=Math.min(y0,v);Y=Math.max(Y,v);sx+=u;sy+=v;sxx+=u*u;syy+=v*v;sxy+=u*v;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;let j=i+dy*w+dx;if(labelPixel(j)&&!labelSeen[j]){labelSeen[j]=1;queue[tail++]=j}}}
+  const W=X-x0+1,H=Y-y0+1;if(tail<7||W<2||H<3||W>labelMax*5||H>labelMax*2||!labelNear({x:(x0+X)/2,y:(y0+Y)/2}))continue;
+  const vx=sxx/tail-(sx/tail)**2,vy=syy/tail-(sy/tail)**2,xy=sxy/tail-sx*sy/(tail*tail),spread=Math.sqrt(Math.max(0,(vx-vy)**2+4*xy*xy)),lineLike=(vx+vy-spread)/Math.max(1e-9,vx+vy+spread)<.032;const density=tail/(W*H),outside=!inside(outline,(x0+X)/2,(y0+Y)/2),compact=Math.min(W,H)>=3&&Math.min(W,H)/Math.max(W,H)>.18&&density<.94;
+  // Compact letters, short connected words and possible isolated digits.
+  // Long construction strokes and solid isolated dots are not OCR regions.
+  if((lineLike&&!outside)||Math.max(W,H)<=10&&density>.42)continue;
+  if(!compact&&!(outside&&H>=5&&W>=2&&H<=labelMax&&W<=labelMax&&density<.94))continue;
+  if(textBoxes.length<220)textBoxes.push({x:x0,y:y0,X,Y,priority:outside?1:0});
+ }
+ // The earlier geometry filter already identified adjacent glyphs. Make
+ // sure those regions are not discarded even when graphite is very faint.
+ for(const q of glyphs)if(q.drop)textBoxes.push({x:q.x,y:q.y,X:q.X,Y:q.Y,priority:3});
+ textBoxes.sort((a,b)=>b.priority-a.priority||a.y-b.y||a.x-b.x);
+ const labels=[];
+ for(const a of textBoxes){let best=-1;for(let j=0;j<labels.length;j++){const b=labels[j],overlap=Math.min(a.Y,b.Y)-Math.max(a.y,b.y)+1,A=a.Y-a.y+1,B=b.Y-b.y+1,dx=Math.max(a.x-b.X,b.x-a.X,0);if(overlap>=Math.min(A,B)*.28&&dx<=Math.max(5,labelMax*.45)&&Math.max(a.X,b.X)-Math.min(a.x,b.x)<labelMax*6&&Math.max(a.Y,b.Y)-Math.min(a.y,b.y)<labelMax*2){best=j;break}}if(best>=0){const b=labels[best];b.x=Math.min(a.x,b.x);b.y=Math.min(a.y,b.y);b.X=Math.max(a.X,b.X);b.Y=Math.max(a.Y,b.Y);b.priority=Math.max(a.priority,b.priority)}else if(labels.length<48)labels.push({...a})}
+ const annotationRegions=labels.sort((a,b)=>b.priority-a.priority||a.y-b.y||a.x-b.x).slice(0,28).map((a,i)=>({id:i+1,x:Math.max(0,a.x-3),y:Math.max(0,a.y-3),X:Math.min(w,a.X+4),Y:Math.min(h,a.Y+4)}));
  // Display enhanced original pixels without altering coordinates or inventing missing strokes.
  const enhanced=new Uint8ClampedArray(n*4);for(let i=0;i<n;i++){const j=i*4;if(mask[i]){const dark=cleanInk[i]?Math.max(8,85-strength[i]*.32):Math.max(165,250-strength[i]*.8);enhanced[j]=enhanced[j+1]=enhanced[j+2]=dark;enhanced[j+3]=255}else{enhanced[j]=rgba[j];enhanced[j+1]=rgba[j+1];enhanced[j+2]=rgba[j+2];enhanced[j+3]=255}}
  // Zhang-Suen thinning with a fixed work bound. Only the selected bounding box.
@@ -340,13 +402,40 @@ function digital41Vectorize(rgba,w,h,reference,sensitivity=55,preferred='auto'){
  function chain(id,head){let result=[],start=id,closed=false;for(let k=0;k<=paths.length;k++){if(used[id]){closed=id===start;break}used[id]=1;let p=paths[id].p.slice();if(!head)p.reverse();for(let j=result.length?1:0;j<p.length;j++)result.push(p[j]);if(paths[id].closed){closed=true;break}const next=partner.get(id*2+(head?1:0));if(!next)break;id=next.id;head=next.head}if(closed&&result[0]===result[result.length-1])result.pop();return {p:result,closed}}
  for(let i=0;i<paths.length;i++)if(!used[i]&&(!partner.has(i*2)||!partner.has(i*2+1)))joined.push(chain(i,!partner.has(i*2)));
  for(let i=0;i<paths.length;i++)if(!used[i])joined.push(chain(i,true));
+ // Small breaks in a pencil stroke are often caused by glare, texture
+ // or JPEG sampling. Match endpoints spatially and by tangent, not nearest
+ // position alone. Longer gaps need weak raster evidence along the bridge.
+ function stitchBroken(input){
+  const candidates=[],cells=new Map(),cell=gapLimit,links=new Map();
+  function endpoint(v,id,head){const p=v.p,N=p.length,at=point(head?p[0]:p[N-1]),toward=point(head?p[Math.min(8,N-1)]:p[Math.max(0,N-9)]),dx=toward.x-at.x,dy=toward.y-at.y,L=Math.hypot(dx,dy);if(L<3)return;return {id,head,at,u:{x:dx/L,y:dy/L},key:id*2+(head?0:1)}}
+  for(let i=0;i<input.length;i++){const v=input[i];if(v.closed||v.p.length<6)continue;for(const a of [endpoint(v,i,true),endpoint(v,i,false)])if(a){const k=Math.floor(a.at.x/cell)+','+Math.floor(a.at.y/cell),arr=cells.get(k)||[];arr.push(a);cells.set(k,arr);candidates.push(a)}}
+  const eligible=[];
+  for(const a of candidates){let ax=Math.floor(a.at.x/cell),ay=Math.floor(a.at.y/cell);
+   for(let u=-1;u<=1;u++)for(let v=-1;v<=1;v++)for(const b of cells.get((ax+u)+','+(ay+v))||[]){
+    if(a.id===b.id||a.key>=b.key)continue;const dx=b.at.x-a.at.x,dy=b.at.y-a.at.y,d=Math.hypot(dx,dy);if(d<.2||d>gapLimit)continue;const ux=dx/d,uy=dy/d,A=-(a.u.x*ux+a.u.y*uy),B=b.u.x*ux+b.u.y*uy,match=-(a.u.x*b.u.x+a.u.y*b.u.y);
+    if(A<.68||B<.68||match<.76)continue;
+    let seen=0,checked=0,ok=true;
+    for(let t=.2;t<.95;t+=.2){let x=Math.floor(a.at.x+dx*t),y=Math.floor(a.at.y+dy*t),i=y*w+x;if(!mask[i]||blocked[i]){ok=false;break}checked++;let e=0;for(let j=-1;j<=1;j++)for(let k=-1;k<=1;k++)e=Math.max(e,ridge[i+j*w+k]);if(e>=13)seen++}
+    const exactContinuation=d<=6.1&&A>.94&&B>.94&&match>.94&&input[a.id].p.length>=15&&input[b.id].p.length>=15;
+    if(!ok||d>3.2&&seen<Math.ceil(checked*.34)&&!exactContinuation)continue;
+    eligible.push({a,b,score:d+(3-A-B-match)*gapLimit*.6});
+   }
+  }
+  eligible.sort((a,b)=>a.score-b.score);const best=new Map();for(const e of eligible)for(const q of [e.a,e.b]){let old=best.get(q.key);if(!old)best.set(q.key,{e,ambiguous:false});else if(e.score-old.e.score<.5)old.ambiguous=true}
+  for(const e of eligible){if(links.has(e.a.key)||links.has(e.b.key)||best.get(e.a.key)?.e!==e||best.get(e.b.key)?.e!==e||best.get(e.a.key)?.ambiguous||best.get(e.b.key)?.ambiguous)continue;links.set(e.a.key,e.b);links.set(e.b.key,e.a)}
+  const used=new Uint8Array(input.length),out=[];
+  function combine(id,head){let p=[],closed=false,start=id;for(let j=0;j<=input.length;j++){if(used[id]){closed=id===start;break}used[id]=1;const v=input[id],q=head?v.p:[...v.p].reverse();p.push(...q);if(v.closed){closed=true;break}const next=links.get(id*2+(head?1:0));if(!next)break;id=next.id;head=next.head}return {p,closed}}
+  for(let i=0;i<input.length;i++)if(!used[i]&&(!links.has(i*2)||!links.has(i*2+1)))out.push(combine(i,!links.has(i*2)));
+  for(let i=0;i<input.length;i++)if(!used[i])out.push(combine(i,true));return out;
+ }
+ const cleanPaths=stitchBroken(joined);
  let vectors=[],totalPoints=0;
- for(const v of joined){if(v.p.length<6)continue;const pts=smooth(v.p.map(point),v.closed,3),p=v.closed?simplifyClosed(pts,.7):simplify(pts,1.2);if(p.length<(v.closed?3:2))continue;
+ for(const v of cleanPaths){if(v.p.length<6)continue;const pts=smooth(v.p.map(point),v.closed,3),p=v.closed?simplifyClosed(pts,.7):simplify(pts,kind==='drawn'?Math.max(1.2,fitTol*.7):1.2);if(p.length<(v.closed?3:2))continue;
   let curved=!v.closed&&p.length>=3,sharp=false;for(let i=1;i<p.length-1;i++){const a=p[i-1],b=p[i],c=p[i+1],ux=b.x-a.x,uy=b.y-a.y,vx=c.x-b.x,vy=c.y-b.y,cos=(ux*vx+uy*vy)/(Math.hypot(ux,uy)*Math.hypot(vx,vy)||1);if(cos<.57){sharp=true;break}}
   if(totalPoints+p.length>16000||vectors.length>=500){limited=true;break}totalPoints+=p.length;vectors.push({p,closed:v.closed,curved:curved&&!sharp});
  }
  // Preserve isolated compact dots as geometric marks (not a guessed drill diameter).
  for(let i=0;i<n&&vectors.length<500;i++)if(trace[i]&&deg[i]===0){let count=0;const x=i%w,y=(i/w)|0;for(let v=-2;v<=2;v++)for(let u=-2;u<=2;u++){const j=(y+v)*w+x+u;if(j>=0&&j<n&&inner[j]&&cleanInk[j])count++}if(count>=5)vectors.push({p:[point(i)],closed:false,curved:false})}
- return {reason:'ok',kind,outline,paths:vectors,enhanced,limited,inkCount,strokeInset,excludedLabels};
+ return {reason:'ok',kind,outline,paths:vectors,enhanced,limited,inkCount,strokeInset,excludedLabels,annotationRegions};
 }
 `;
