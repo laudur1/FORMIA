@@ -92,6 +92,10 @@ export class LdvState {
   let b={};if(req.method==='POST'){try{const raw=await req.text();if(new TextEncoder().encode(raw).length>4500000)return error(413,'Archivo demasiado grande.');b=JSON.parse(raw||'{}');if(!b||typeof b!=='object'||Array.isArray(b))return error(400,'Datos inválidos.');}catch{return error(400,'JSON inválido.');}}
   // A missing mail service must not claim the owner setup request has been delivered.
   if(['owner_request','recover','email_test'].includes(a)&&!(E.LDV_RESEND_KEY&&E.LDV_MAIL_FROM))return error(503,'Falta configurar el servicio de correo.');
+  if(a==='config'||a==='diagnostic'||a==='paypal_webhook'){
+   const sync=this.api.syncHook(this.ctx.storage).catch(()=>console.warn('PayPal listener unavailable'));
+   if(a==='paypal_webhook')await sync;else this.ctx.waitUntil(sync);
+  }
   const d=this.load(),mail=[];let r=await this.api.route(d,a,b,req,url,req.headers.get('cf-connecting-ip')||'unknown',mail);this.save(d);
   const finishMail=async()=>{let failed=false,mailDiagnostic='';for(const args of mail){const problem=await deliverMail(E,...args);if(problem){failed=true;mailDiagnostic=problem;console.error('LDV correo: '+problem)}}
   if(failed&&['owner_request','recover','email_test'].includes(a))return error(503,a==='owner_request'?'No se pudo enviar el correo. '+mailDiagnostic:'No se pudo enviar el correo. Comprueba Resend y reintenta.');
