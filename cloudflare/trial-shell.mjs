@@ -1,7 +1,7 @@
 // Scope all changes to the authentication, membership and owner review UI.
 export function patchTrialShell(html){
  const replace=(before,after)=>{const i=html.indexOf(before);if(i<0||html.indexOf(before,i+before.length)>=0)throw Error('Trial shell anchor missing or ambiguous: '+before.slice(0,50));html=html.slice(0,i)+after+html.slice(i+before.length)};
- replace('</head><body><header>','<script src="/trial-ui.js?v=20261229b"></script></head><body><header>');
+ replace('</head><body><header>','<script src="/trial-ui.js?v=20261229c"></script></head><body><header>');
  replace("function setMode(v){mode=v;", "function setMode(v){if(v==='signup'&&config?.trialIdentity&&!new URLSearchParams(location.search).has('registro')){const u=new URL(location.href);u.searchParams.set('registro','1');u.hash='';location.assign(u);return}if(v==='login'&&mode==='signup'&&config){const u=new URL(location.href);if(u.searchParams.has('registro')){u.searchParams.delete('registro');history.replaceState(null,'',u.pathname+u.search+u.hash)}}mode=v;");
  replace("$('recoveryCode').value='';}","$('recoveryCode').value='';window.FORMTrial.mode(signup,config);}");
  replace("if(me.owner){await admin();return}","if(me.owner){if(new URLSearchParams(location.search).get('open')!=='admin'){const u=new URL(location.href);u.searchParams.set('open','admin');u.hash='';location.replace(u);return}await admin();return}");
@@ -21,7 +21,7 @@ export function patchTrialShell(html){
  replace("if(result.state==='complete'){clearPayQuery()", "if(result.ok===true&&me.access){clearPayQuery()");
  replace("if(error.status===404)clearPayQuery();throw error", "if(error.status===404)clearPayQuery();if([409,502,503].includes(error.status)){say(T('Payment not yet verified. Check again before paying again.','No se ha verificado el cobro. Revisa el estado antes de volver a pagar.'),true);if(attempt<3)paymentPoll=setTimeout(()=>safe(()=>watchPayment(attempt+1)),6000);return}throw error");
  replace("$('password').minLength=signup||resetting?12:1;", "$('password').minLength=signup||resetting?12:1;$('password').placeholder=signup||resetting?window.FORMTrial.tr('passLength'):'';");
- replace("[T('Registered','Registro'),date(u.createdAt)]", "[window.FORMTrial.tr('residence'),window.FORMTrial.countryName(u.country)],[T('Registered','Registro'),date(u.createdAt)]");
+ replace("[T('Registered','Registro'),date(u.createdAt)]", "[window.FORMTrial.tr('homeCountry'),window.FORMTrial.countryName(u.country)],[T('Registered','Registro'),date(u.createdAt)]");
  replace("return [u.name||'—',u.email+(u.verified?", "return [u.name||'—',u.email+(u.country?' · '+window.FORMTrial.countryName(u.country):'')+(u.verified?");
  replace("u.name+' '+u.email).toLowerCase().includes(adminFilters.q", "u.name+' '+u.email+' '+(u.country||'')+' '+window.FORMTrial.countryName(u.country)).toLowerCase().includes(adminFilters.q");
  // Optional, separate from the mandatory terms. Do not expose form fields to Ads.
