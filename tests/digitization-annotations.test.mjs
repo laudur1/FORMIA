@@ -10,7 +10,7 @@ vm.runInContext(code.slice(0,code.indexOf('let digital43OCRModule='))+code.slice
 const {digital43AssignWords:assign,digital43Reading:reading,digital43AnnotationAnchor:anchor,digital43AnnotationPosition:position}=ctx;
 const cells=[{x:10,y:10,X:110,Y:80,base:{id:1,crop:'one'}},{x:330,y:10,X:430,Y:80,base:{id:2,crop:'two'}},{x:650,y:10,X:750,Y:80,base:{id:3,crop:'three'}}];
 const notes=assign(cells,[{text:'48',confidence:91,bbox:{x0:13,y0:20,x1:28,y1:40}},{text:'cm',confidence:88,bbox:{x0:31,y0:20,x1:47,y1:40}},{text:'MANGA',confidence:43,bbox:{x0:335,y0:20,x1:410,y1:40}},{text:'CamScanner',confidence:99,bbox:{x0:655,y0:20,x1:740,y1:40}}]);
-assert.equal(notes[0].text,'48 cm');assert.equal(notes[0].kind,'measure');assert.equal(notes[0].include,true);assert.equal(notes[0].verified,false);
+assert.equal(notes[0].text,'48 cm');assert.equal(notes[0].kind,'measure');assert.equal(notes[0].include,false);assert.equal(notes[0].verified,false);
 assert.equal(notes[1].text,'MANGA');assert.equal(notes[1].include,false);assert.equal(notes[1].crop,'two');assert.equal(notes[2].text,'');
 for(const s of ['1/4','1 1/2','2,5 cm','½','48 cm'])assert.equal(reading(s),'measure',s);
 assert.equal(reading('Manga sastre'),'text');

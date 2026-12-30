@@ -308,6 +308,95 @@ function digital41Vectorize(rgba,w,h,reference,sensitivity=55,preferred='auto'){
  outline=smooth(outline,true,kind==='drawn'?5:3);
  if(strokeInset)outline=outline.map((p,i)=>{let a=outline[(i+outline.length-4)%outline.length],b=outline[(i+4)%outline.length],dx=b.x-a.x,dy=b.y-a.y,L=Math.hypot(dx,dy)||1;return {x:p.x-dy/L*strokeInset,y:p.y+dx/L*strokeInset}});
  outline=kind==='drawn'?fairSamples(simplifyClosed(fairContour(outline),fitTol)):simplifyClosed(outline,.8);if(outline.length>1600)outline=simplifyClosed(outline,1.4);if(outline.length>1800||outline.length<3)return {reason:'complex'};
+// Fit the drawn edge to coherent pencil evidence, never to the raster cell boundary.
+// Shortcut a local detour only when its replacement follows a real stroke.
+// A true notch / step has no such stroke through its interior and remains.
+function repairDrawnOutline(initial){
+ const tol=Math.max(1.8,Math.min(5.1,refPixels*.015)),maxArc=Math.max(36,Math.min(285,refPixels*.97));
+ const D=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),segdist=(p,a,b)=>{const dx=b.x-a.x,dy=b.y-a.y,t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy)};
+ const sample=(x,y)=>{x=Math.round(x);y=Math.round(y);return x>=0&&y>=0&&x<w&&y<h?luma[y*w+x]:255};
+ function support(a,b,search=3){
+  const len=D(a,b),nx=(b.y-a.y)/(len||1),ny=(a.x-b.x)/(len||1);let good=0,sum=0,N=0,dist=0,longest=0,gap=0;
+  for(let t=4;t<len-3;t+=3){const x=a.x+(b.x-a.x)*t/len,y=a.y+(b.y-a.y)*t/len;let best=0,offset=0;
+   for(let j=-search;j<=search;j++){let X=x+j*nx,Y=y+j*ny,c=sample(X,Y),s=0;for(const k of [2,4,6])s=Math.max(s,Math.min(sample(X-k*nx,Y-k*ny)-c,sample(X+k*nx,Y+k*ny)-c));s-=Math.abs(j)*.24;if(s>best){best=s;offset=j}}
+   if(best>=Math.max(2.3,faint*.8)){good++;gap=0;dist+=Math.abs(offset)}else{gap++;longest=Math.max(longest,gap)}sum+=Math.min(16,best);N++;
+  }
+  return {ratio:good/Math.max(1,N),strength:sum/Math.max(1,N),gap:longest*3,offset:dist/Math.max(1,good)};
+ }
+ let p=simplifyClosed(initial,Math.max(1.5,tol*.54));
+ for(let pass=0;pass<8;pass++){
+  let best=null,N=p.length;if(N<5)break;
+  for(let i=0;i<N;i++){let arc=0,a=p[i],section=[a];
+   for(let k=1;k<Math.min(N-2,24);k++){let prev=p[(i+k-1)%N],b=p[(i+k)%N];arc+=D(prev,b);section.push(b);if(arc>maxArc)break;if(k<2)continue;
+    let len=D(a,b);if(len<9||arc-len<3.2||arc/len<1.035)continue;
+    let dev=0;for(let t=1;t<k;t++)dev=Math.max(dev,segdist(section[t],a,b));
+    if(dev<tol*.75||dev>Math.min(44,refPixels*.16))continue;
+    let ev=support(a,b,Math.max(2,Math.min(5,Math.round(tol))));
+    if(ev.ratio<.74||ev.gap>Math.max(13,len*.24)||ev.strength<Math.max(3.6,faint*1.05))continue;
+    const score=(arc-len)*(ev.ratio-.45)-ev.offset*.3;
+    if(score>(best?.score||0))best={i,k,score,via:[]};
+   }
+  }
+  if(!best)break;
+  const {i,k}=best;p=p.slice(i).concat(p.slice(0,i));p=[p[0],...p.slice(k)];
+ }
+ // Fit the intersection of two long adjacent strokes where raster stair
+ // steps displaced their common corner. Require evidence on both legs.
+ for(let pass=0;pass<5;pass++){
+  let best=null,N=p.length;
+  for(let i=0;i<N;i++){
+   let a=p[i],prev=p[(i-1+N)%N],u={x:a.x-prev.x,y:a.y-prev.y},U=Math.hypot(u.x,u.y);if(U<Math.max(19,refPixels*.07))continue;u.x/=U;u.y/=U;
+   let arc=0;
+   for(let k=1;k<Math.min(12,N-3);k++){
+    const b=p[(i+k)%N],before=p[(i+k-1)%N],next=p[(i+k+1)%N],v={x:next.x-b.x,y:next.y-b.y},V=Math.hypot(v.x,v.y);arc+=D(before,b);if(arc>maxArc)break;if(V<Math.max(16,refPixels*.05))continue;v.x/=V;v.y/=V;
+    const cr=u.x*v.y-u.y*v.x;if(Math.abs(cr)<.48)continue;
+    const dx=b.x-a.x,dy=b.y-a.y,t=(dx*v.y-dy*v.x)/cr,s=(dx*u.y-dy*u.x)/cr,corner={x:a.x+t*u.x,y:a.y+t*u.y};
+    if(t<-tol||s<-tol||t>Math.min(40,refPixels*.14)||s>Math.min(40,refPixels*.14)||D(a,corner)+D(corner,b)>arc+tol)continue;
+    if(k===1&&D(a,corner)<tol&&D(b,corner)<tol)continue;
+    const e=support(prev,corner,3),f=support(corner,next,3);if(e.ratio<.8||f.ratio<.8||e.gap>18||f.gap>18)continue;
+    const skip=arc-D(a,corner)-D(corner,b);if(skip<2&&k<2)continue;
+    const score=(k+Math.max(0,skip))*Math.min(e.ratio,f.ratio);
+    if(score>(best?.score||0))best={i,k,corner,score,removeA:t>=-tol&&k>=1,removeB:s>=-tol&&k>=1};
+   }
+  }
+  if(!best)break;let {i,k,corner}=best;p=p.slice(i).concat(p.slice(0,i));p=[corner,...p.slice(k+1)];
+ }
+ return simplifyClosed(p,Math.max(1.4,tol*.58));
+}
+
+function repairWithTracks(initial,tracks){
+ let p=initial.slice();const D=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),maxD=Math.max(5,Math.min(18,refPixels*.06));
+ for(let pass=0;pass<6;pass++){
+  const N=p.length,at=[0];for(let i=0;i<N;i++)at.push(at[i]+D(p[i],p[(i+1)%N]));const P=at.at(-1);let best=null;
+  function project(q){let best={d:Infinity};for(let i=0;i<N;i++){let a=p[i],b=p[(i+1)%N],dx=b.x-a.x,dy=b.y-a.y,L=dx*dx+dy*dy,t=Math.max(0,Math.min(1,((q.x-a.x)*dx+(q.y-a.y)*dy)/(L||1))),x=a.x+t*dx,y=a.y+t*dy,d=Math.hypot(q.x-x,q.y-y);if(d<best.d)best={d,s:at[i]+Math.sqrt(L)*t,i,t,xy:{x,y}}}return best}
+  for(const track of tracks){
+   if(track.nearEdge<.50||track.support<Math.max(4.5,faint*1.1))continue;
+   for(const reverse of [false,true]){
+    const q=reverse?[...track.p].reverse():track.p,seq=[];
+    for(let i=1;i<q.length;i++){const a=q[i-1],b=q[i],L=D(a,b),n=Math.max(1,Math.ceil(L/5));for(let j=0;j<n;j++)seq.push({x:a.x+(b.x-a.x)*j/n,y:a.y+(b.y-a.y)*j/n})}seq.push(q.at(-1));if(seq.length<7)continue;
+    const map=seq.map(project),lens=[0];for(let i=1;i<seq.length;i++)lens.push(lens[i-1]+D(seq[i-1],seq[i]));
+    for(let i=0;i<seq.length-5;i++){
+     const a=map[i];if(a.d>6)continue;let far=0;
+     for(let j=i+1;j<seq.length;j++){const b=map[j];if(b.d>maxD)far++;if(far>3&&far/(j-i)>.16)break;if(j-i<5||b.d>6)continue;
+      const L=lens[j]-lens[i],arc=(b.s-a.s+P)%P;if(L<30||arc>Math.min(P*.38,refPixels*1.8)||arc<L*1.095+5||arc>L*3.5)continue;
+      // A track crossing the interior is not an exterior replacement.
+      let valid=0,back=0,last=0;
+      for(let z=i;z<=j;z++){let u=(map[z].s-a.s+P)%P;if(u>P-12)u-=P;if(map[z].d<=maxD&&u>=-12&&u<=arc+12)valid++;if(u<last-20)back++;last=u}
+      if(valid/(j-i+1)<.86||back>3)continue;const score=arc-L-a.d-b.d-4*far;
+      if(score>(best?.score||0))best={a,b,seq:seq.slice(i,j+1),score};
+     }
+    }
+   }
+  }
+  if(!best)break;
+  let {a,b,seq}=best,out=[a.xy,...seq,b.xy];let k=(b.i+1)%N;while(k!==((a.i+1)%N)){out.push(p[k]);k=(k+1)%N}
+  p=simplifyClosed(out.filter((q,i,all)=>!i||D(q,all[i-1])>.4),Math.max(1.2,Math.min(2.4,fitTol*.8)));
+ }
+ return p;
+}
+
+ const tracks=kind==='drawn'&&outline.length<=260?recoverTracks():[];
+ if(kind==='drawn'&&outline.length<=260){const corrected=repairDrawnOutline(repairWithTracks(outline,tracks));if(corrected.length>=3&&corrected.length<=260&&polyArea(corrected)/polyArea(outline)>.91&&polyArea(corrected)/polyArea(outline)<1.09)outline=fairSamples(corrected)}
  // Build a mask of internal ink, suppressing the already recovered border.
  // Keep crossing construction lines, centerlines, curves and isolated dots.
  const inner=morph(mask,Math.max(3,Math.ceil(strokeInset*2+1)),false),trace=new Uint8Array(n),weakExtra=new Uint8Array(n),cleanInk=pencil.slice(),strength=ridge.slice();let inkCount=0;
@@ -436,6 +525,291 @@ function digital41Vectorize(rgba,w,h,reference,sensitivity=55,preferred='auto'){
  }
  // Preserve isolated compact dots as geometric marks (not a guessed drill diameter).
  for(let i=0;i<n&&vectors.length<500;i++)if(trace[i]&&deg[i]===0){let count=0;const x=i%w,y=(i/w)|0;for(let v=-2;v<=2;v++)for(let u=-2;u<=2;u++){const j=(y+v)*w+x+u;if(j>=0&&j<n&&inner[j]&&cleanInk[j])count++}if(count>=5)vectors.push({p:[point(i)],closed:false,curved:false})}
+// Independent directional ridge tracks: only within the selected pattern's padded bounding box.
+// Row and column passes both follow image evidence; no garment-specific axes or coordinates.
+function recoverTracks(){
+ const pad=Math.max(15, Math.min(28, refPixels*.1)), x0=Math.max(8,chosen.x0-pad|0),x1=Math.min(w-9,chosen.X+pad|0),y0=Math.max(8,chosen.y0-pad|0),y1=Math.min(h-9,chosen.Y+pad|0);
+ const maxSpan=Math.max(x1-x0,y1-y0),minLength=Math.max(32, Math.min(72,refPixels*.23)),step=3, maxMiss=3;
+ const edge=(x,y)=>{let m=Infinity; for(let j=0;j<outline.length;j++){const a=outline[j],b=outline[(j+1)%outline.length],dx=b.x-a.x,dy=b.y-a.y,t=Math.max(0,Math.min(1,((x-a.x)*dx+(y-a.y)*dy)/(dx*dx+dy*dy||1)));m=Math.min(m,(x-a.x-dx*t)**2+(y-a.y-dy*t)**2)}return Math.sqrt(m)};
+ let result=[];
+ for(const swap of [false,true]){
+  const start=swap?x0:y0,end=swap?x1:y1,lo=swap?y0:x0,hi=swap?y1:x1,normal=swap?w:1,tan=swap?1:w,iAt=(a,b)=>swap?b*w+a:a*w+b;
+  let active=[],finished=[];
+  for(let a=start;a<=end;a+=step){
+   const scores=new Float32Array(hi-lo+1);
+   for(let b=lo;b<=hi;b++){
+    let i=iAt(a,b);if(blocked[i])continue;
+    const avg=j=>(2*luma[j]+luma[j-tan]+luma[j+tan])/4;
+    let c=avg(i),s=0;for(let k of [2,4,6])s=Math.max(s,Math.min(avg(i-k*normal)-c,avg(i+k*normal)-c));
+    scores[b-lo]=s;
+   }
+   let peaks=[];
+   for(let b=lo+1;b<hi;b++){
+    const k=b-lo,s=scores[k];if(s<Math.max(2.1,faint*.64)||s<scores[k-1]||s<=scores[k+1])continue;
+    // Plateau / subpixel peak, favor a local maximum instead of a thick ink boundary.
+    const l=scores[k-1],r=scores[k+1],den=l-2*s+r,q=den<-.01?Math.max(-.5,Math.min(.5,.5*(l-r)/den)):0;peaks.push({b:b+q,s});
+   }
+   let choices=[];
+   for(let t=0;t<active.length;t++){
+    const z=active[t],prev=z.p.at(-1),dt=a-prev.a,predict=prev.b+z.vel*dt,limit=Math.min(15,(z.p.length<3?6:3.8)+dt*.56);
+    let l=0,r=peaks.length;while(l<r){let m=(l+r)>>1;if(peaks[m].b<predict-limit)l=m+1;else r=m}for(let j=l;j<peaks.length&&peaks[j].b<=predict+limit;j++){const q=peaks[j],d=Math.abs(predict-q.b);if(d>limit||Math.abs(q.b-prev.b)>dt*1.8+2)continue;choices.push({t,j,cost:d+.4*Math.abs((q.b-prev.b)/dt-z.vel)*step-.13*Math.min(12,q.s)+.24*z.miss-Math.min(2,z.p.length/22)})}
+   }
+   choices.sort((a,b)=>a.cost-b.cost);
+   let used=new Set(),usedT=new Set();
+   for(const v of choices){if(used.has(v.j)||usedT.has(v.t))continue;let z=active[v.t],q=peaks[v.j],last=z.p.at(-1),v1=(q.b-last.b)/(a-last.a);z.vel=z.p.length<3?v1:z.vel*.65+v1*.35;z.p.push({a,b:q.b,s:q.s});z.miss=0;used.add(v.j);usedT.add(v.t)}
+   const keep=[];for(let j=0;j<active.length;j++){let z=active[j];if(!usedT.has(j))z.miss++;if(z.miss>maxMiss)finished.push(z);else keep.push(z)}active=keep;
+   for(let j=0;j<peaks.length;j++)if(!used.has(j)&&peaks[j].s>=faint*.9){let q=peaks[j];active.push({p:[{a,b:q.b,s:q.s}],vel:0,miss:0})}
+  }
+  finished.push(...active);
+  for(const z of finished){
+   const P=z.p,L=P.at(-1).a-P[0].a;if(L<minLength||P.length*step/L<.64)continue;
+   // Reject erratic hops and short lettering. Preserve gently bending tracks.
+   const pts=P.map(q=>swap?{x:q.a,y:q.b+.5}:{x:q.b+.5,y:q.a});
+   const support=P.reduce((s,q)=>s+Math.min(q.s,15),0)/P.length;
+   if(support<Math.max(3.1,faint*.92))continue;
+   let jitter=0;for(let j=2;j<P.length;j++){const a=P[j-2],b=P[j-1],c=P[j];jitter+=Math.abs((c.b-b.b)/(c.a-b.a)-(b.b-a.b)/(b.a-a.a))}jitter/=Math.max(1,P.length-2);
+   if(jitter>.85)continue;
+   const p=simplify(smooth(pts,false,3),Math.max(1.1,fitTol*.6));
+   let side=0,insideCount=0,nearEdge=0;for(let j=0;j<pts.length;j+=Math.max(1,Math.floor(pts.length/24))){const q=pts[j];side++;let d=edge(q.x,q.y);if(inside(outline,q.x,q.y))insideCount++;if(d<5)nearEdge++;}
+   if(insideCount/side<.55&&nearEdge/side<.4)continue;
+   result.push({p,closed:false,curved:p.length>2,support,insideCount:insideCount/side,nearEdge:nearEdge/side,length:L,jitter});
+  }
+ }
+ return result.sort((a,b)=>b.length-a.length).slice(0,60);
+}
+
+// Geometry regularization for drawn paper. Joins are always validated
+// against the original raster (including faint graphite), not a sleeve template.
+function cleanDrawnPaths(input, tracks){
+ const D=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),sub=(a,b)=>({x:a.x-b.x,y:a.y-b.y}),dot=(a,b)=>a.x*b.x+a.y*b.y,unit=v=>{let l=Math.hypot(v.x,v.y)||1;return{x:v.x/l,y:v.y/l}};
+ const length=p=>p.reduce((s,q,i)=>s+(i?D(q,p[i-1]):0),0);
+ const distance=(q,a,b)=>{const u=sub(b,a),v=sub(q,a),t=clamp(dot(u,v)/(dot(u,u)||1),0,1);return Math.hypot(v.x-t*u.x,v.y-t*u.y)};
+ const nearest=(q,p)=>{let d=Infinity;for(let i=1;i<p.length;i++)d=Math.min(d,distance(q,p[i-1],p[i]));return d};
+ const nearBoundary=q=>Math.min(nearest(q,outline),distance(q,outline.at(-1),outline[0]));
+ const within=q=>inside(outline,q.x,q.y)||nearBoundary(q)<Math.max(3,Math.min(7,refPixels*.022));
+ const pix=(x,y)=>{x=Math.round(x);y=Math.round(y);return x>=1&&y>=1&&x<w-1&&y<h-1?luma[y*w+x]:255};
+ function evidence(x,y,nx,ny){let c=pix(x,y),v=0;for(let k of [2,4,6])v=Math.max(v,Math.min(pix(x-nx*k,y-ny*k)-c,pix(x+nx*k,y+ny*k)-c));return Math.min(15,v)}
+ // Dynamic bridge tracks the same pencil stroke while penalizing lateral jumps.
+ // Short and long gaps use the same evidence test; long gaps must be mostly visible.
+ function bridge(a,b,limit=9,need=.73,allowOutside=false){
+  const L=D(a,b);if(L<.5)return {p:[],ratio:1,strength:15};let n=Math.max(2,Math.ceil(L/3.5)),nx=(b.y-a.y)/L,ny=-(b.x-a.x)/L,R=Math.max(1,Math.round(limit)),W=R*2+1,dp=new Float32Array(W),next=new Float32Array(W),parents=new Int8Array((n+1)*W),scores=new Float32Array((n+1)*W);
+  if(n>120||W>31)return null;
+  for(let j=0;j<=n;j++){let t=j/n,x=a.x+(b.x-a.x)*t,y=a.y+(b.y-a.y)*t;
+   for(let k=-R;k<=R;k++){let X=x+nx*k,Y=y+ny*k,s=evidence(X,Y,nx,ny);if(!allowOutside&&!within({x:X,y:Y}))s=-8;scores[j*W+k+R]=s;
+    const cost=-s*.85+Math.abs(k)*.32;if(j===0){next[k+R]=cost+Math.abs(k)*3;continue}
+    let best=Infinity,u0=0;for(let u=Math.max(-R,k-3);u<=Math.min(R,k+3);u++){let z=dp[u+R]+(k-u)*(k-u)*.95;if(z<best){best=z;u0=u}}next[k+R]=best+cost+(j===n?Math.abs(k)*3:0);parents[j*W+k+R]=u0;
+   }dp.set(next)
+  }
+  let k=0,z=Infinity;for(let i=-R;i<=R;i++)if(dp[i+R]<z){z=dp[i+R];k=i}
+  let p=[],good=0,strength=0,gap=0,maxgap=0;for(let j=n;j>=0;j--){let t=j/n,s=scores[j*W+k+R];strength+=Math.max(0,s);if(s>=Math.max(2.5,faint*.76)){good++;gap=0}else{gap++;maxgap=Math.max(maxgap,gap)}if(j>0&&j<n)p.push({x:a.x+(b.x-a.x)*t+nx*k,y:a.y+(b.y-a.y)*t+ny*k});if(j)k=parents[j*W+k+R]}
+  let ratio=good/(n+1);if(ratio<need||strength/(n+1)<Math.max(3.1,faint*.9)||maxgap*L/n>Math.max(12,Math.min(28,L*.15)))return null;
+  return {p:p.reverse(),ratio,strength:strength/(n+1)};
+ }
+ function regular(p,closed=false){
+  if(p.length<3)return p.slice();
+  if(!closed){const a=p[0],b=p.at(-1),L=D(a,b);if(L>1&&p.every(q=>distance(q,a,b)<Math.max(1.4,Math.min(3.1,refPixels*.009))))return [a,b]}
+  let q=closed?simplifyClosed(p,Math.max(1.3,Math.min(2.8,fitTol))):simplify(p,Math.max(1.2,Math.min(2.7,fitTol*.84)));
+  if(!closed&&q.length>=4)for(let i=1;i<q.length-2;i++){let a=q[i-1],b=q[i],c=q[i+1],d=q[i+2];if(D(b,c)<Math.max(3,Math.min(5.2,refPixels*.017))&&D(a,b)>14&&D(c,d)>14&&dot(unit(sub(b,a)),unit(sub(d,c)))>.78){q.splice(i,2,{x:(b.x+c.x)/2,y:(b.y+c.y)/2})}}
+  // A minor kink near a junction does not turn a guide into a curve.
+  if(!closed&&q.length>2&&q.every(v=>distance(v,q[0],q.at(-1))<Math.max(1.7,Math.min(3.6,refPixels*.012))))return [q[0],q.at(-1)];
+  return q;
+ }
+ const minLen=Math.max(9,Math.min(27,refPixels*.075)),longLen=Math.max(27,Math.min(65,refPixels*.17)),pList=[],dots=[];
+ for(const v of input){if(v.p.length===1){dots.push(v);continue}if(v.closed){pList.push({...v,p:regular(v.p,true)});continue}
+  // Separate abrupt junction hooks from the actual straight/curving trajectory.
+  let a=0;
+  for(let i=1;i<v.p.length-1;i++){let u=unit(sub(v.p[i],v.p[i-1])),b=unit(sub(v.p[i+1],v.p[i]));if(dot(u,b)<.54&&D(v.p[i],v.p[i-1])>2&&D(v.p[i+1],v.p[i])>2){let p=regular(v.p.slice(a,i+1));if(length(p)>=5)pList.push({p,closed:false});a=i}}
+  let p=regular(v.p.slice(a));if(length(p)>=5)pList.push({p,closed:false});
+ }
+ function endpoint(v,head){const a=head?v.p[0]:v.p.at(-1);let b=a;for(let i=1;i<v.p.length;i++){b=head?v.p[i]:v.p[v.p.length-1-i];if(D(a,b)>=12)break}return{a,u:unit(sub(b,a)),L:length(v.p)}}
+ // Merge the best compatible endpoints, then repeat after their tangent
+ // changes. Bound complexity and use cheap geometry before raster tests.
+ const maxGap=Math.max(18,Math.min(260,refPixels*.82));
+ for(let pass=0;pass<32;pass++){
+  const e=[];for(let i=0;i<pList.length;i++){const a=pList[i];if(a.closed||a.p.length<2)continue;for(const head of [true,false])e.push({...endpoint(a,head),i,head})}
+  const candidates=[];
+  for(let i=0;i<e.length;i++)for(let j=i+1;j<e.length;j++){const a=e[i],b=e[j];if(a.i===b.i)continue;let d=D(a.a,b.a);if(d>maxGap)continue;
+   const u=unit(sub(b.a,a.a)),A=d<5?1:-dot(a.u,u),B=d<5?1:dot(b.u,u),match=-dot(a.u,b.u);
+   if(match<.83||A<.70||B<.70||d>20&&Math.min(A,B,match)<.78||d>40&&Math.min(a.L,b.L)<longLen)continue;
+   if(d>maxGap*.48&&Math.min(A,B,match)<.87)continue;
+   candidates.push({a,b,d,score:d*.08+(2-A-B)*16+(1-match)*95+(d>25?2:0)-Math.min(3,(a.L+b.L)/170)});
+  }
+  candidates.sort((a,b)=>a.score-b.score);let picked=null;
+  for(const q of candidates.slice(0,24)){
+   let {a,b,d}=q,probe=d<6?{p:[],ratio:1}:bridge(a.a,b.a,Math.max(2,Math.min(10,d*.05)),d<24?.60:.74);
+   if(!probe)continue;
+   // Avoid accidentally crossing a real boundary or following the exterior.
+   if(d>12&&probe.p.filter(v=>nearBoundary(v)<2.1).length>probe.p.length*.95)continue;
+   picked={...q,probe};break
+  }
+  if(!picked)break;let {a,b,probe}=picked,pa=pList[a.i].p.slice(),pb=pList[b.i].p.slice();if(a.head)pa.reverse();if(!b.head)pb.reverse();
+  let p=pa.concat(probe.p,pb).filter((v,i,l)=>!i||D(v,l[i-1])>1e-3);pList[a.i]={p:regular(p),closed:false};pList.splice(b.i,1)
+ }
+ // Extend existing strokes to nearby real junctions; tracks may contribute
+ // evidence but are never imported as duplicate paths.
+ function densePoints(p,step=4){const q=[];for(let i=1;i<p.length;i++){const a=p[i-1],b=p[i],n=Math.max(1,Math.ceil(D(a,b)/step));for(let j=0;j<n;j++)q.push({x:a.x+(b.x-a.x)*j/n,y:a.y+(b.y-a.y)*j/n})}q.push(p.at(-1));return q}
+ function trimStraightTail(p){
+  const q=densePoints(p,4),L=length(p);if(q.length<12)return p;let best=null;
+  for(let i=0;i<p.length-1;i++)for(let j=i+1;j<p.length;j++){
+   const a=p[i],b=p[j],len=D(a,b);if(len<L*.64)continue;const u=unit(sub(b,a)),normal={x:-u.y,y:u.x};let run=q.map(v=>Math.abs(dot(sub(v,a),normal))<=Math.max(2.4,Math.min(3.5,refPixels*.012)));
+   const coverage=run.filter(Boolean).length/q.length;if(coverage<.82)continue;let first=run.indexOf(true),last=run.lastIndexOf(true);if(last-first<q.length*.76||run.slice(first,last+1).filter(Boolean).length/(last-first+1)<.94)continue;
+   const t0=dot(sub(q[first],a),u),t1=dot(sub(q[last],a),u),score=coverage*L;
+   if(score>(best?.score||0))best={p:[{x:a.x+u.x*t0,y:a.y+u.y*t0},{x:a.x+u.x*t1,y:a.y+u.y*t1}],score};
+  }
+  return best?.p||p;
+ }
+ for(const v of pList)if(!v.closed)v.p=trimStraightTail(v.p);
+ // A track that partly overlaps a real curve may recover the missing
+ // visible beginning or end. Only extend the endpoint whose direction
+ // continues along that track.
+ for(const v of pList){
+  if(v.closed||v.p.length<3||length(v.p)<longLen)continue;
+  for(const head of [true,false]){
+   const p=head?v.p:[...v.p].reverse(),a=p[0],u=endpoint({p},true).u;let best=null;
+   if(pList.some(o=>o!==v&&length(o.p)>longLen&&o.p.slice(1).some((b,i)=>distance(a,o.p[i],b)<14&&Math.abs(dot(u,unit(sub(b,o.p[i]))))<.58)))continue;
+   for(const t of tracks){
+    if(t.support<Math.max(5.5,faint*1.4)||t.insideCount<.72||t.nearEdge>.4)continue;
+    for(const reverse of [false,true]){
+     const q=densePoints(reverse?[...t.p].reverse():t.p,4);
+     let k=-1,dist=Infinity;for(let i=4;i<q.length-5;i++){let d=D(q[i],a);if(d<dist){dist=d;k=i}}
+     if(k<4||dist>9)continue;
+     if(dot(u,unit(sub(q[Math.min(k+5,q.length-1)],q[k])))<.87)continue;
+     let overlap=0;for(let i=k;i<q.length;i++)if(nearest(q[i],p)<6)overlap++;if(overlap<7||overlap/(q.length-k)<.5)continue;
+     let start=k-1;while(start>0&&within(q[start-1])&&nearBoundary(q[start-1])>1.4)start--;
+     if(D(q[start],a)<Math.max(23,minLen*1.2))continue;
+     let ext=q.slice(start,k),probable=true,hits=0,total=0,contrast=0;
+     for(let i=1;i<ext.length;i++){if(!within(ext[i]))probable=false;let a=ext[i-1],b=ext[i],d=D(a,b),nx=(b.y-a.y)/(d||1),ny=(a.x-b.x)/(d||1);let e=0;
+      for(let z=-2;z<=2;z++)e=Math.max(e,evidence((a.x+b.x)/2+z*nx,(a.y+b.y)/2+z*ny,nx,ny));
+      hits+=+(e>=Math.max(5,faint*1.25));contrast+=e;total++;
+      if(i>=4){let u=unit(sub(ext[i-2],ext[i-4])),v=unit(sub(ext[i],ext[i-2]));if(dot(u,v)<.55)probable=false}
+     }
+     if(!probable||hits/Math.max(1,total)<.79||contrast/Math.max(1,total)<6.5)continue;
+     const score=overlap+D(q[start],a)/8;if(score>(best?.score||0))best={p:ext.concat(p),score}
+    }
+   }
+   if(best){let p=regular(best.p);v.p=head?p:p.reverse()}
+  }
+ }
+ // Use a neighboring overlapping path for the same purpose. A separate
+ // parallel line is retained unless there is sustained sub-stroke overlap.
+ for(let pass=0;pass<8;pass++){
+  let best=null;
+  for(let i=0;i<pList.length;i++){let a=pList[i];if(a.closed||length(a.p)<minLen)continue;
+   for(let j=0;j<pList.length;j++){if(i===j)continue;let b=pList[j];if(b.closed||length(b.p)<minLen)continue;
+    for(const head of [false,true]){
+     const p=head?[...a.p].reverse():a.p,tip=p.at(-1),u=endpoint({p},false).u;
+     for(const reverse of [false,true]){
+      let q=densePoints(reverse?[...b.p].reverse():b.p),k=-1,d0=Infinity;
+      for(let z=3;z<q.length-2;z++){const d=D(tip,q[z]);if(d<d0){d0=d;k=z}}
+      if(k<3||d0>4.5||D(tip,q.at(-1))<10||dot(u,unit(sub(q[k],q[Math.max(0,k-4)])))>-.73)continue;
+      const overlap=q.slice(0,k+1).filter(v=>nearest(v,p)<3.3).length;if(overlap<4||overlap/(k+1)<.72)continue;
+      let score=overlap+D(tip,q.at(-1))*.08-d0;if(score>(best?.score||0))best={i,j,p:regular(p.concat(q.slice(k+1))),head,score};
+     }
+    }
+   }
+  }
+  if(!best)break;let {i,j,p,head}=best;pList[i].p=head?p.reverse():p;pList.splice(j,1);
+ }
+
+ // A junction is a corner, not an invitation to join unrelated strokes.
+ function splitSharpPaths(){
+  const out=[];for(const v of pList){if(v.closed||v.p.length<3){out.push(v);continue}let p=v.p,start=0;
+   for(let i=1;i<p.length-1;i++){let a=p[Math.max(start,i-1)],b=p[i],c=p[i+1];if(D(a,b)<2||D(c,b)<2)continue;let u=unit(sub(b,a)),z=unit(sub(c,b));
+    if(dot(u,z)<.70&&D(a,b)+D(c,b)>12){let q=regular(p.slice(start,i+1));if(length(q)>=5)out.push({...v,p:q});start=i}}
+   let q=regular(p.slice(start));if(length(q)>=5)out.push({...v,p:q});
+  }pList.splice(0,pList.length,...out)
+ }
+ splitSharpPaths();
+ // Extend a real line along its own tangent to intersections/edge; require
+ // a visible stroke through the extension, then terminate on the intersection.
+ const maxExtend=Math.max(13,Math.min(100,refPixels*.31));
+ function inter(a,u,c,d){const v=sub(d,c),den=u.x*v.y-u.y*v.x;if(Math.abs(den)<1e-7)return null;const r=sub(c,a),t=(r.x*v.y-r.y*v.x)/den,s=(r.x*u.y-r.y*u.x)/den;if(t<1||t>maxExtend||s<-.01||s>1.01)return null;return {x:a.x+u.x*t,y:a.y+u.y*t,t}}
+ const boundary=outline.concat(outline[0]);
+ for(let extensionPass=0;extensionPass<2;extensionPass++)for(const v of pList){
+  if(v.closed||length(v.p)<minLen)continue;
+  for(const head of [true,false]){
+   let {a,u}=endpoint(v,head);
+   if(pList.some(o=>o!==v&&!o.closed&&length(o.p)>=6&&length(o.p)<minLen*1.6&&[true,false].some(h=>{const z=endpoint(o,h);return D(a,z.a)<8&&Math.abs(dot(u,z.u))>.23&&Math.abs(dot(u,z.u))<.97})))continue;
+   u={x:-u.x,y:-u.y};let hits=[];
+   for(let j=1;j<boundary.length;j++){const z=inter(a,u,boundary[j-1],boundary[j]);if(z)hits.push({...z,border:true})}
+   for(const o of pList){if(o===v||length(o.p)<minLen)continue;for(let i=1;i<o.p.length;i++){const z=inter(a,u,o.p[i-1],o.p[i]);if(z)hits.push(z)}}
+   const snapRad=Math.max(3,Math.min(10,refPixels*.033));let extra=[];
+   for(const z of hits.filter(z=>z.border))for(const c of outline){if(D(c,z)<=snapRad&&dot(sub(c,a),u)>1){extra.push({...c,t:D(a,c),border:true})}}
+   hits.push(...extra);hits.sort((a,b)=>b.t-a.t);let best=null,score=-Infinity;
+   for(const z of hits.slice(0,16)){if(!within(z))continue;let probe=z.t<5?{p:[],ratio:1,strength:12}:bridge(a,z,Math.max(2,Math.min(4,z.t*.08)),z.t>20?.79:.69);if(!probe||z.t>20&&probe.strength<5.6||probe.p.some(q=>!within(q)))continue;
+    const v0=unit(sub(z,a)),angle=dot(v0,u);if(angle<.94)continue;
+    const offset=probe.p.length?probe.p.reduce((s,q)=>s+distance(q,a,z),0)/probe.p.length:0;
+    let value=z.t*.018+probe.ratio*4+probe.strength*.08-offset*.18+(z.border?.3:0);
+    if(value>score){score=value;best={...z,probe}}
+   }
+   if(best){let p=v.p.slice(),extension=regular([a,...best.probe.p,{x:best.x,y:best.y}]);if(head)p.unshift(...extension.slice(1).reverse());else p.push(...extension.slice(1));v.p=regular(p)}
+  }
+ }
+ function exteriorLeader(v){
+  let L=length(v.p);if(v.closed||L>Math.max(35,Math.min(140,refPixels*.45)))return false;
+  for(const head of [true,false]){let {a,u}=endpoint(v,head);u={x:-u.x,y:-u.y};if(nearBoundary(a)>Math.max(10,Math.min(27,refPixels*.09)))continue;let outside=0,yes=0,insideInk=0;
+   for(let t=3;t<Math.min(55,refPixels*.2);t+=3){let q={x:a.x+u.x*t,y:a.y+u.y*t},s=0;for(let z=-4;z<=4;z++)s=Math.max(s,evidence(q.x-u.y*z,q.y+u.x*z,-u.y,u.x));if(!within(q)){outside++;if(s>=Math.max(3,faint*.9))yes++}else if(s>=Math.max(3,faint*.9))insideInk++}
+   if(outside>=5&&yes/outside>=.48&&yes>=4)return true;
+  }
+  return false;
+ }
+
+
+ // Preserve a short coherent branch of a real curved junction if both
+ // ends meet the same long straight construction guide, and the middle
+ // bends away from it. Exterior annotation leaders cannot meet this test.
+ splitSharpPaths();
+ const straightGuides=pList.filter(v=>!v.closed&&length(v.p)>longLen*1.8&&v.p.every(q=>distance(q,v.p[0],v.p.at(-1))<Math.max(2.5,Math.min(6,refPixels*.021))));
+ for(const v of pList){if(v.closed||v.p.length<3)continue;
+  for(const head of [true,false]){let p=head?[...v.p]:[...v.p].reverse();
+   for(const o of straightGuides){if(o===v||straightGuides.includes(v))continue;
+    if(nearBoundary(p[0])>10&&Math.min(D(p[0],o.p[0]),D(p[0],o.p.at(-1)))<14)continue;
+    let q=densePoints(p,3),n=0;while(n<q.length-3&&nearest(q[n],o.p)<Math.max(5,Math.min(9,refPixels*.032)))n++;
+    if(n>=7&&n<q.length-3&&D(q[0],q[n-1])>minLen){let k=n-1;while(k>0&&nearest(q[k],o.p)>2.6)k--;let s=regular(q.slice(k));if(length(s)>minLen){v.p=head?s:s.reverse();p=s}break}
+   }
+  }
+ }
+ for(const v of input){if(v.closed||v.p.length<3)continue;let L=length(v.p);if(L<minLen*.72||L>longLen*1.65||v.p.some(p=>!within(p)))continue;
+  let same=straightGuides.find(o=>nearest(v.p[0],o.p)<5&&nearest(v.p.at(-1),o.p)<5&&Math.max(...v.p.map(q=>nearest(q,o.p)))>Math.max(4,refPixels*.015));
+  if(!same||exteriorLeader(v))continue;
+  const q=densePoints(v.p);if(q.filter(x=>pList.some(k=>nearest(x,k.p)<2.6)).length/q.length>.85)continue;
+  pList.push({p:regular(v.p),closed:false,branch:true});
+ }
+
+ // Prefer long coherent strokes to contained duplicates while keeping
+ // neighboring parallel strokes separated (distance and direction both).
+ const kept=[];
+ for(const v of pList.sort((a,b)=>length(b.p)-length(a.p))){
+  const L=length(v.p);let support=0,observations=0,contrast=0;
+  for(let i=1;i<v.p.length;i++){let a=v.p[i-1],b=v.p[i],d=D(a,b),nx=(b.y-a.y)/(d||1),ny=(a.x-b.x)/(d||1);for(let t=2;t<d;t+=5){let f=t/d,e=0;for(let z=-3;z<=3;z++)e=Math.max(e,evidence(a.x+(b.x-a.x)*f+z*nx,a.y+(b.y-a.y)*f+z*ny,nx,ny));support+=+(e>=Math.max(2.6,faint*.8));contrast+=e;observations++}}
+  if(L>minLen&&observations>=5&&(support/observations<.61||contrast/observations<3.6))continue;
+  const anchorShort=L<minLen*1.55&&pList.some(k=>k!==v&&length(k.p)>longLen*2&&[k.p[0],k.p.at(-1)].some(a=>D(a,v.p[0])<7||D(a,v.p.at(-1))<7));if(L<5||!v.branch&&!anchorShort&&L>minLen*.85&&exteriorLeader(v))continue;
+  const q=[];for(let i=1;i<v.p.length;i++){let a=v.p[i-1],b=v.p[i],d=D(a,b),n=Math.max(1,Math.ceil(d/6));for(let j=0;j<n;j++)q.push({x:a.x+(b.x-a.x)*j/n,y:a.y+(b.y-a.y)*j/n})}q.push(v.p.at(-1));
+  const duplicates=q.filter(x=>kept.some(k=>nearest(x,k.p)<2.8)).length/q.length;if(duplicates>.80||L<maxGap*.8&&q.filter(x=>kept.some(k=>length(k.p)>4*L&&nearest(x,k.p)<5.8)).length/q.length>.80)continue;
+  const border=q.filter(x=>nearBoundary(x)<2.6).length/q.length;if(border>.73&&L>minLen)continue;
+  if(L<Math.max(minLen,longLen*.83)&&!v.closed&&!v.branch&&!anchorShort){
+   // Retain a short intentional mark only if strong and attached in an
+   // intelligible way to a long path (arrow at an end, or long notch).
+   let strong=0;for(let i=1;i<v.p.length;i++){let a=v.p[i-1],b=v.p[i],d=D(a,b),nx=(b.y-a.y)/(d||1),ny=(a.x-b.x)/(d||1);strong+=evidence((a.x+b.x)/2,(a.y+b.y)/2,nx,ny)}strong/=Math.max(1,v.p.length-1);
+   let attached=kept.some(k=>length(k.p)>longLen&&[k.p[0],k.p.at(-1)].some(a=>D(a,v.p[0])<9||D(a,v.p.at(-1))<9));
+   if(!attached||strong<5||L<Math.max(5,minLen*.33))continue;
+  }
+  let p=regular(v.p,!!v.closed);if(p.length<2)continue;kept.push({p,closed:!!v.closed,curved:!v.closed&&p.length>2&&!straightGuides.includes(v)});
+ }
+ for(const v of dots){const a=v.p[0],x=Math.round(a.x),y=Math.round(a.y);let c=255,s=0,count=0;for(let j=-2;j<=2;j++)for(let i=-2;i<=2;i++)c=Math.min(c,pix(x+i,y+j));for(const d of [[-5,0],[5,0],[0,-5],[0,5],[-4,-4],[4,4],[4,-4],[-4,4]]){s+=pix(x+d[0],y+d[1]);count++}let dark=0,far=0;const threshold=(s/count+c)*.5;for(let j=-10;j<=10;j++)for(let i=-10;i<=10;i++)if(pix(x+i,y+j)<threshold){if(i*i+j*j<36)dark++;else far++}if(dark>=4&&far<Math.max(4,dark*.55)&&s/count-c>=28&&nearBoundary(a)>8&&!kept.some(k=>nearest(a,k.p)<9)&&!annotationRegions.some(r=>a.x>=r.x&&a.x<=r.X&&a.y>=r.y&&a.y<=r.Y))kept.push(v)}
+ // Clip only to the actual closed polygon, including exact intersections.
+ const clipped=[];
+ for(const v of kept){if(v.closed||v.p.length===1){clipped.push(v);continue}
+  let run=[];const flush=()=>{if(run.length>=2&&length(run)>1.4){let p=regular(run);clipped.push({...v,p,curved:p.length>2&&v.curved})}run=[]};
+  for(let i=1;i<v.p.length;i++){let a=v.p[i-1],b=v.p[i],u=sub(b,a),ts=[0,1];
+   for(let j=1;j<boundary.length;j++){const c=boundary[j-1],d=boundary[j],z=sub(d,c),den=u.x*z.y-u.y*z.x;if(Math.abs(den)<1e-8)continue;let r=sub(c,a),t=(r.x*z.y-r.y*z.x)/den,f=(r.x*u.y-r.y*u.x)/den;if(t>1e-7&&t<1-1e-7&&f>=0&&f<=1)ts.push(t)}
+   ts.sort((a,b)=>a-b);for(let j=1;j<ts.length;j++){let l=ts[j-1],r=ts[j];if(r-l<1e-8)continue;let t=(l+r)/2,q={x:a.x+u.x*t,y:a.y+u.y*t};if(!inside(outline,q.x,q.y)&&nearBoundary(q)>1e-5){flush();continue}let x={x:a.x+u.x*l,y:a.y+u.y*l},y={x:a.x+u.x*r,y:a.y+u.y*r};if(run.length&&D(run.at(-1),x)>.01)flush();if(!run.length)run.push(x);if(D(run.at(-1),y)>.001)run.push(y)}
+  }flush()
+ }
+ return clipped;
+}
+
+ if(kind==='drawn'&&vectors.length<=110&&totalPoints<=2800){vectors=cleanDrawnPaths(vectors,tracks)}else if(kind==='drawn')limited=true;
  return {reason:'ok',kind,outline,paths:vectors,enhanced,limited,inkCount,strokeInset,excludedLabels,annotationRegions};
 }
 `;
