@@ -1269,9 +1269,125 @@ function cleanDrawnPaths(input, tracks){
   }
   return removed.size?paths.filter((_,i)=>!removed.has(i)):paths;
  }
+ // Final topology pass for drawings. A nearly reached corner and a
+ // shallow curve ending at a T junction are distinct from an ordinary
+ // crossing. Work only on evidenced local junctions and keep the rest
+ // of the calibrated geometry intact.
+ function polishJunctions(outline,paths,refPixels){
+  if(outline.length<4||outline.length>260||paths.length>110)return {outline,paths};
+  const D=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),sub=(a,b)=>({x:a.x-b.x,y:a.y-b.y}),dot=(a,b)=>a.x*b.x+a.y*b.y,cross=(a,b)=>a.x*b.y-a.y*b.x,unit=a=>{const l=Math.hypot(a.x,a.y)||1;return{x:a.x/l,y:a.y/l}},add=(a,u,t)=>({x:a.x+u.x*t,y:a.y+u.y*t});
+  const clamp=(n,l,h)=>Math.max(l,Math.min(h,n)),distSeg=(p,a,b)=>{const u=sub(b,a),t=clamp(dot(sub(p,a),u)/(dot(u,u)||1),0,1);return D(p,add(a,u,t))};
+  const tol=Math.max(2.4,Math.min(8,refPixels*.022)),reach=Math.max(6,Math.min(20,refPixels*.057)),minGuide=Math.max(46,refPixels*.30);
+  const lengths=paths.map(v=>v.p.reduce((s,q,i)=>i?s+D(q,v.p[i-1]):0,0));
+  const guides=paths.map((v,i)=>{if(v.closed||v.p.length<2)return null;const a=v.p[0],b=v.p.at(-1),L=D(a,b);if(L<minGuide||v.p.some(q=>distSeg(q,a,b)>Math.max(.5,tol*.11)))return null;return {i,a,b,u:unit(sub(b,a)),L}}).filter(Boolean);
+  const split=(a,u,b,v)=>{const den=cross(u,v);if(Math.abs(den)<.25)return null;const t=cross(sub(b,a),v)/den;return add(a,u,t)};
+  let poly=outline.slice(),result=paths.slice();
+  // For an exterior corner, the straight transverse guide already
+  // reaches one adjacent edge. The following leg and its intersection
+  // provide a stronger anchor than the short protruding scan elbow.
+  const moved=new Set();
+  const safePoly=(p,changed)=>{
+   for(const i of changed){const a=p[i],b=p[(i+1)%p.length];if(D(a,b)<.3)return false;
+    for(let j=0;j<p.length;j++){if(j===i||j===(i+1)%p.length||i===(j+1)%p.length)continue;
+     const c=p[j],d=p[(j+1)%p.length],u=sub(b,a),v=sub(d,c),den=cross(u,v);if(Math.abs(den)<1e-9)continue;let r=sub(c,a),t=cross(r,v)/den,s=cross(r,u)/den;if(t>1e-6&&t<1-1e-6&&s>1e-6&&s<1-1e-6)return false
+    }
+   }return true
+  };
+  for(const g of guides){
+   for(const head of [true,false]){
+    const v=result[g.i],ep=head?v.p[0]:v.p.at(-1),other=head?v.p.at(-1):v.p[0],u=unit(sub(ep,other)),side=q=>cross(sub(q,ep),u);
+    let best=null;
+    for(let k=0;k<poly.length;k++){
+     if(moved.has(k))continue;const c=poly[k],gap=D(ep,c),limit=Math.min(reach,g.L*.06);
+     if(gap<.7||gap>limit)continue;
+     for(const sign of [-1,1]){
+      const ia=(k+sign+poly.length)%poly.length,ib=(k-sign+poly.length)%poly.length,a=poly[ia],b=poly[ib];
+      // Both genuine legs must be longer than their endpoint correction;
+      // a small notch or a separate small construction segment stays as is.
+      if(Math.min(D(a,c),D(b,c))<Math.max(gap*1.9,tol*2.4)||distSeg(ep,a,c)>Math.max(.5,tol*.16))continue;
+      const A=unit(sub(a,c)),B=unit(sub(b,c));
+      if(Math.abs(dot(A,B))>.87||side(a)*side(c)>=0||side(b)*side(c)<=0)continue;
+      if(Math.abs(cross(B,u))<.55||Math.abs(cross(A,u))<.30)continue;
+      const joint=split(ep,u,c,B);if(!joint||D(joint,c)>limit||D(joint,ep)>limit||dot(sub(joint,ep),u)<-tol*.65)continue;
+      if(dot(sub(joint,c),B)>tol*.30)continue;
+      const protectedCorner=result.some((o,j)=>j!==g.i&&o.p.some(q=>D(q,c)<Math.max(.5,tol*.20)));
+      if(protectedCorner)continue;
+      const score=D(joint,c)+D(joint,ep)*.35;
+      if(!best||score<best.score)best={k,ia,ib,c,joint,sign,score};
+     }
+    }
+    if(!best)continue;
+    const {k,ia,ib,c,joint,sign}=best,delta=sub(joint,c),candidate=poly.slice(),changed=new Set([k,(k-1+poly.length)%poly.length]);
+    candidate[k]=joint;
+    // Taper the one small adjustment into the approaching curved leg,
+    // but never cross an existing construction node or genuine corner.
+    const window=Math.min(105,Math.max(reach*3.7,D(c,poly[ia])*1.5));let length=0,prev=c;
+    for(let t=1;t<=4;t++){
+     const j=(k+t*sign+poly.length)%poly.length,q=poly[j],next=poly[(j+sign+poly.length)%poly.length];length+=D(q,prev);
+     if(length>=window||moved.has(j)||dot(unit(sub(prev,q)),unit(sub(q,next)))<.86||result.some((o,i)=>i!==g.i&&o.p.some(z=>D(z,q)<tol*.5)))break;
+     const f=(1-length/window)**2;candidate[j]=add(q,delta,Math.min(.35,f));changed.add(j);changed.add((j-1+poly.length)%poly.length);prev=q;
+    }
+    if(!safePoly(candidate,changed))continue;
+    // Existing nearby trace vertices must not be cut away. The tested
+    // guide endpoint is the only vertex allowed to move with the corner.
+    const insideOrBoundary=q=>{let inside=false;for(let i=0,j=candidate.length-1;i<candidate.length;j=i++){const a=candidate[i],b=candidate[j];if(distSeg(q,a,b)<.12)return true;if((a.y>q.y)!==(b.y>q.y)&&q.x<(b.x-a.x)*(q.y-a.y)/(b.y-a.y)+a.x)inside=!inside}return inside};
+    if(result.some((o,j)=>j!==g.i&&o.p.some(q=>D(q,c)<window+reach&&!insideOrBoundary(q))))continue;
+    poly=candidate;moved.add(k);for(let j of changed)moved.add(j);
+    let p=v.p.slice();p[head?0:p.length-1]=joint;result[g.i]={...v,p};g.a=p[0];g.b=p.at(-1);g.u=unit(sub(g.b,g.a));g.L=D(g.a,g.b);
+   }
+  }
+  // At an interior three-way junction, repair only a shallow terminal
+  // excursion near the guide. A genuine curve that crosses the guide
+  // deeply, has no lateral endpoint or has a deliberate sharp corner is
+  // never flattened. The endpoint and guide axis remain exactly fixed.
+  for(let i=0;i<result.length;i++){
+   const v=result[i];if(!v.curved||v.closed||v.p.length<4||lengths[i]<minGuide)continue;
+   let best=null;
+   for(const reverse of [false,true]){
+    const p=reverse?v.p.slice().reverse():v.p.slice(),end=p.at(-1);
+    for(const g of guides){
+     if(g.i===i||distSeg(end,g.a,g.b)>Math.max(.18,tol*.18)||D(end,g.a)<reach||D(end,g.b)<reach)continue;
+     const liver=result.findIndex((o,j)=>j!==i&&j!==g.i&&!o.closed&&o.p.length>=2&&lengths[j]>minGuide*.65&&[true,false].some(head=>{
+      const a=head?o.p[0]:o.p.at(-1),b=head?o.p[1]:o.p.at(-2);return D(a,end)<Math.max(.2,tol*.19)&&Math.abs(cross(unit(sub(b,a)),g.u))>.55
+     }));if(liver<0)continue;
+     const J=add(g.a,g.u,dot(sub(end,g.a),g.u)),dir=dot(sub(end,p[Math.max(0,p.length-4)]),g.u)>=0?g.u:{x:-g.u.x,y:-g.u.y};
+     let normal={x:-dir.y,y:dir.x},last=p.length-1,normalSign=0;
+     for(let j=last-1;j>=0;j--){const d=dot(sub(p[j],J),normal);if(Math.abs(d)>tol*1.5){normalSign=Math.sign(d);break}}
+     if(!normalSign)continue;normal={x:normal.x*normalSign,y:normal.y*normalSign};
+     const x=q=>dot(sub(q,J),dir),y=q=>dot(sub(q,J),normal),maxWindow=Math.max(38,Math.min(150,refPixels*.43));
+     let start=-1,prior=Infinity,nearContact=false,excursion=false;
+     for(let j=last-1;j>=1;j--){
+      const X=x(p[j]),Y=y(p[j]);if(X>=-.15||-X>maxWindow||Y< -tol*.85||Y>tol*5)break;
+      if(j<last-1&&x(p[j+1])-X<.15)break;
+      if(Y<prior-tol*.16&&prior!==Infinity||Y< -tol*.10)excursion=true;
+      if(Y<=tol*.50)nearContact=true;
+      if(nearContact&&Y>=tol*1.65&&-X>=tol*4.5){start=j;break}
+      prior=Y;
+     }
+     if(start<1||!nearContact||!excursion)continue;
+     const S=p[start],L=-x(S),h=y(S),before=p[start-1],dx=x(S)-x(before),dy=y(S)-y(before);
+     if(dx<=.1||dy>tol*.4||h<=0||L<tol*4.5)continue;
+     const slope=clamp(dy/dx,-2.65*h/L,0),N=Math.max(4,Math.min(12,Math.ceil(L/Math.max(8,tol*2.2)))),tail=[S];
+     // Monotone cubic Hermite normal distance: the reconstructed curve
+     // approaches the guide once, tangentially, and reaches zero only at J.
+     for(let j=1;j<N;j++){const t=j/N,t2=t*t,t3=t2*t,H=(2*t3-3*t2+1)*h+(t3-2*t2+t)*L*slope;tail.push(add(add(J,dir,-L*(1-t)),normal,Math.max(.0001,H)))}
+     tail.push(J);
+     const original=p.slice(start);
+     function nearest(q,a){let d=Infinity;for(let j=1;j<a.length;j++)d=Math.min(d,distSeg(q,a[j-1],a[j]));return d}
+     const limit=Math.max(3.5,tol*1.75);
+     if(tail.some(q=>nearest(q,original)>limit)||original.some(q=>nearest(q,tail)>limit))continue;
+     const points=p.slice(0,start).concat(tail),score=h+L*.03;
+     if(!best||score>best.score){const o=result[liver],endIndex=D(o.p[0],end)<D(o.p.at(-1),end)?0:o.p.length-1;best={p:reverse?points.reverse():points,score,liver,endIndex,J};}
+    }
+   }
+   if(best){result[i]={...v,p:best.p};const o=result[best.liver],p=o.p.slice();p[best.endIndex]=best.J;result[best.liver]={...o,p};}
+  }
+  return {outline:poly,paths:result};
+ }
  const rawVectors=vectors;
  if(kind==='drawn'&&vectors.length<=110&&totalPoints<=2800){vectors=cleanDrawnPaths(vectors,tracks)}else if(kind==='drawn')limited=true;
  vectors=stripGrainlines(vectors,rawVectors);
+ if(kind==='drawn'){const polished=polishJunctions(outline,vectors,refPixels);outline=polished.outline;vectors=polished.paths;}
  return {reason:'ok',kind,outline,paths:vectors,enhanced,limited,inkCount,strokeInset,excludedLabels,annotationRegions};
 }
 `;
