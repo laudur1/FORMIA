@@ -696,14 +696,15 @@ function recoverTracks(){
  let result=[];
  for(const swap of [false,true]){
   const start=swap?x0:y0,end=swap?x1:y1,lo=swap?y0:x0,hi=swap?y1:x1,normal=swap?w:1,tan=swap?1:w,iAt=(a,b)=>swap?b*w+a:a*w+b;
-  let active=[],finished=[];
+  let active=[],finished=[];const scores=new Float32Array(hi-lo+1),n2=2*normal,n4=4*normal,n6=6*normal;
+  const avg4=j=>2*luma[j]+luma[j-tan]+luma[j+tan];
   for(let a=start;a<=end;a+=step){
-   const scores=new Float32Array(hi-lo+1);
+   // Every entry is overwritten; reuse the scanline buffer and work in
+   // exact quarter-intensity units until the final score.
    for(let b=lo;b<=hi;b++){
-    let i=iAt(a,b);if(blocked[i])continue;
-    const avg=j=>(2*luma[j]+luma[j-tan]+luma[j+tan])/4;
-    let c=avg(i),s=0;for(let k of [2,4,6])s=Math.max(s,Math.min(avg(i-k*normal)-c,avg(i+k*normal)-c));
-    scores[b-lo]=s;
+    let i=iAt(a,b);if(blocked[i]){scores[b-lo]=0;continue}
+    const c=avg4(i),s=Math.max(0,Math.min(avg4(i-n2),avg4(i+n2))-c,Math.min(avg4(i-n4),avg4(i+n4))-c,Math.min(avg4(i-n6),avg4(i+n6))-c);
+    scores[b-lo]=s*.25;
    }
    let peaks=[];
    for(let b=lo+1;b<hi;b++){
@@ -1273,66 +1274,115 @@ function cleanDrawnPaths(input, tracks){
   }
   return removed.size?paths.filter((_,i)=>!removed.has(i)):paths;
  }
- // Final topology pass for drawings. Only the shallow interior T junction
- // may be repaired. An actual exterior detail is never collapsed into it.
+ // Preserve observed curve shape at guide junctions. Only correct a tiny
+ // endpoint mismatch; a shallow rise after near-contact may be an essential
+ // pattern feature. Do not replace it with a monotonic approach.
  function polishJunctions(outline,paths,refPixels){
   if(outline.length<4||outline.length>260||paths.length>110)return {outline,paths};
   const D=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),sub=(a,b)=>({x:a.x-b.x,y:a.y-b.y}),dot=(a,b)=>a.x*b.x+a.y*b.y,cross=(a,b)=>a.x*b.y-a.y*b.x,unit=a=>{const l=Math.hypot(a.x,a.y)||1;return{x:a.x/l,y:a.y/l}},add=(a,u,t)=>({x:a.x+u.x*t,y:a.y+u.y*t});
-  const clamp=(n,l,h)=>Math.max(l,Math.min(h,n)),distSeg=(p,a,b)=>{const u=sub(b,a),t=clamp(dot(sub(p,a),u)/(dot(u,u)||1),0,1);return D(p,add(a,u,t))};
   const tol=Math.max(2.4,Math.min(8,refPixels*.022)),reach=Math.max(6,Math.min(20,refPixels*.057)),minGuide=Math.max(46,refPixels*.30);
   const lengths=paths.map(v=>v.p.reduce((s,q,i)=>i?s+D(q,v.p[i-1]):0,0));
-  const guides=paths.map((v,i)=>{if(v.closed||v.p.length<2)return null;const a=v.p[0],b=v.p.at(-1),L=D(a,b);if(L<minGuide||v.p.some(q=>distSeg(q,a,b)>Math.max(.5,tol*.11)))return null;return {i,a,b,u:unit(sub(b,a)),L}}).filter(Boolean);
-  // A transverse guide touching the contour is not evidence that a
-  // neighbouring raised or lowered corner is unwanted. Keep the outer
-  // vertices exactly as measured, including short pattern notches.
-  const poly=outline.slice(),result=paths.slice();
-  // At an interior three-way junction, repair only a shallow terminal
-  // excursion near the guide. A genuine curve that crosses the guide
-  // deeply, has no lateral endpoint or has a deliberate sharp corner is
-  // never flattened. The endpoint and guide axis remain exactly fixed.
+  const guides=paths.flatMap((v,i)=>{if(v.closed||v.p.length<2)return [];const a=v.p[0],b=v.p.at(-1),L=D(a,b),u=unit(sub(b,a));if(L<minGuide||v.p.some(q=>Math.abs(cross(sub(q,a),u))>Math.max(.5,tol*.11)))return [];return [{i,a,b,u,L}]});
+  const result=paths.slice();
   for(let i=0;i<result.length;i++){
    const v=result[i];if(!v.curved||v.closed||v.p.length<4||lengths[i]<minGuide)continue;
-   let best=null;
-   for(const reverse of [false,true]){
-    const p=reverse?v.p.slice().reverse():v.p.slice(),end=p.at(-1);
+   let p=v.p;
+   for(const k of [0,p.length-1]){
+    const end=p[k];let best=null;
     for(const g of guides){
-     if(g.i===i||distSeg(end,g.a,g.b)>Math.max(.18,tol*.18)||D(end,g.a)<reach||D(end,g.b)<reach)continue;
-     const liver=result.findIndex((o,j)=>j!==i&&j!==g.i&&!o.closed&&o.p.length>=2&&lengths[j]>minGuide*.65&&[true,false].some(head=>{
-      const a=head?o.p[0]:o.p.at(-1),b=head?o.p[1]:o.p.at(-2);return D(a,end)<Math.max(.2,tol*.19)&&Math.abs(cross(unit(sub(b,a)),g.u))>.55
-     }));if(liver<0)continue;
-     const J=add(g.a,g.u,dot(sub(end,g.a),g.u)),dir=dot(sub(end,p[Math.max(0,p.length-4)]),g.u)>=0?g.u:{x:-g.u.x,y:-g.u.y};
-     let normal={x:-dir.y,y:dir.x},last=p.length-1,normalSign=0;
-     for(let j=last-1;j>=0;j--){const d=dot(sub(p[j],J),normal);if(Math.abs(d)>tol*1.5){normalSign=Math.sign(d);break}}
-     if(!normalSign)continue;normal={x:normal.x*normalSign,y:normal.y*normalSign};
-     const x=q=>dot(sub(q,J),dir),y=q=>dot(sub(q,J),normal),maxWindow=Math.max(38,Math.min(150,refPixels*.43));
-     let start=-1,prior=Infinity,nearContact=false,excursion=false;
-     for(let j=last-1;j>=1;j--){
-      const X=x(p[j]),Y=y(p[j]);if(X>=-.15||-X>maxWindow||Y< -tol*.85||Y>tol*5)break;
-      if(j<last-1&&x(p[j+1])-X<.15)break;
-      if(Y<prior-tol*.16&&prior!==Infinity||Y< -tol*.10)excursion=true;
-      if(Y<=tol*.50)nearContact=true;
-      if(nearContact&&Y>=tol*1.65&&-X>=tol*4.5){start=j;break}
-      prior=Y;
-     }
-     if(start<1||!nearContact||!excursion)continue;
-     const S=p[start],L=-x(S),h=y(S),before=p[start-1],dx=x(S)-x(before),dy=y(S)-y(before);
-     if(dx<=.1||dy>tol*.4||h<=0||L<tol*4.5)continue;
-     const slope=clamp(dy/dx,-2.65*h/L,0),N=Math.max(4,Math.min(12,Math.ceil(L/Math.max(8,tol*2.2)))),tail=[S];
-     // Monotone cubic Hermite normal distance: the reconstructed curve
-     // approaches the guide once, tangentially, and reaches zero only at J.
-     for(let j=1;j<N;j++){const t=j/N,t2=t*t,t3=t2*t,H=(2*t3-3*t2+1)*h+(t3-2*t2+t)*L*slope;tail.push(add(add(J,dir,-L*(1-t)),normal,Math.max(.0001,H)))}
-     tail.push(J);
-     const original=p.slice(start);
-     function nearest(q,a){let d=Infinity;for(let j=1;j<a.length;j++)d=Math.min(d,distSeg(q,a[j-1],a[j]));return d}
-     const limit=Math.max(3.5,tol*1.75);
-     if(tail.some(q=>nearest(q,original)>limit)||original.some(q=>nearest(q,tail)>limit))continue;
-     const points=p.slice(0,start).concat(tail),score=h+L*.03;
-     if(!best||score>best.score){const o=result[liver],endIndex=D(o.p[0],end)<D(o.p.at(-1),end)?0:o.p.length-1;best={p:reverse?points.reverse():points,score,liver,endIndex,J};}
+     if(g.i===i)continue;
+     const t=dot(sub(end,g.a),g.u),J=add(g.a,g.u,t),distance=D(end,J);
+     if(t<=reach||t>=g.L-reach||distance>Math.max(.18,tol*.18))continue;
+     // A real lateral branch is required. Keep its endpoints and the guide
+     // aligned; do not change the preceding curve controls.
+     const j=result.findIndex((o,j)=>j!==i&&j!==g.i&&!o.closed&&o.p.length>=2&&lengths[j]>minGuide*.65&&[true,false].some(head=>{
+      const a=head?o.p[0]:o.p.at(-1),b=head?o.p[1]:o.p.at(-2);
+      return D(a,end)<Math.max(.2,tol*.19)&&Math.abs(cross(unit(sub(b,a)),g.u))>.55
+     }));
+     if(j<0)continue;
+     if(!best||distance<best.distance)best={j,J,distance}
+    }
+    if(best){const o=result[best.j],l=o.p.slice(),n=D(l[0],end)<D(l.at(-1),end)?0:l.length-1;
+     if(D(end,best.J)>1e-8||D(l[n],best.J)>1e-8){p=p.slice();p[k]=best.J;l[n]=best.J;result[best.j]={...o,p:l}}
     }
    }
-   if(best){result[i]={...v,p:best.p};const o=result[best.liver],p=o.p.slice();p[best.endIndex]=best.J;result[best.liver]={...o,p};}
+   if(p!==v.p)result[i]={...v,p};
   }
-  return {outline:poly,paths:result};
+  return {outline,paths:result};
+ }
+ // Recover a terminal feature that skeleton tracing shortened along a
+ // transverse guide. Directional tracks are independent raster evidence.
+ // No fixed sleeve template: all coordinates use the local guide frame.
+ function restoreGuideRelief(outline,paths,tracks,refPixels,verify){
+  if(paths.length>110||outline.length>260||!tracks?.length)return paths;
+  const D=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),sub=(a,b)=>({x:a.x-b.x,y:a.y-b.y}),dot=(a,b)=>a.x*b.x+a.y*b.y,cross=(a,b)=>a.x*b.y-a.y*b.x,unit=a=>{const n=Math.hypot(a.x,a.y)||1;return{x:a.x/n,y:a.y/n}};
+  const minGuide=Math.max(46,refPixels*.30),tol=Math.max(.8,Math.min(2,refPixels*.006)),window=Math.max(40,Math.min(160,refPixels*.48)),maxRise=Math.max(8,Math.min(20,refPixels*.065));
+  const distSeg=(q,a,b)=>{const u=sub(b,a),v=sub(q,a),t=Math.max(0,Math.min(1,dot(v,u)/(dot(u,u)||1)));return Math.hypot(v.x-u.x*t,v.y-u.y*t)};
+  const near=(q,p)=>{let r=Infinity;for(let i=1;i<p.length;i++)r=Math.min(r,distSeg(q,p[i-1],p[i]));return r};
+  const lengths=paths.map(v=>v.p.reduce((s,q,i)=>i?s+D(q,v.p[i-1]):0,0));
+  const guides=paths.flatMap((v,j)=>{if(v.closed||v.curved||v.p.length<2)return [];const a=v.p[0],b=v.p.at(-1),L=D(a,b),u=unit(sub(b,a));if(L<minGuide||v.p.some(q=>distSeg(q,a,b)>tol))return [];return [{j,a,b,L,u}]});
+  const result=paths.slice(),eligible=tracks.filter(t=>t.p.length>=4&&t.support>=5&&t.insideCount>=.72&&t.nearEdge<.40);
+  for(let i=0;i<paths.length;i++){
+   const v=paths[i];if(!v.curved||v.closed||v.p.length<4||lengths[i]<minGuide)continue;
+   let best=null;
+   for(const reverse of [false,true]){
+    const p=reverse?v.p.slice().reverse():v.p,J=p.at(-1);
+    for(const g of guides){
+     if(g.j===i||distSeg(J,g.a,g.b)>tol||D(J,g.a)<minGuide*.12||D(J,g.b)<minGuide*.12)continue;
+     const lateral=paths.findIndex((o,j)=>j!==i&&j!==g.j&&!o.closed&&o.p.length>=2&&lengths[j]>=minGuide*.65&&[true,false].some(head=>{
+      const a=head?o.p[0]:o.p.at(-1),b=head?o.p[1]:o.p.at(-2);return D(a,J)<tol&&Math.abs(cross(unit(sub(b,a)),g.u))>.55
+     }));if(lateral<0)continue;
+     const dir=dot(sub(J,p[Math.max(0,p.length-3)]),g.u)>=0?g.u:{x:-g.u.x,y:-g.u.y};
+     const x=q=>dot(sub(q,J),dir),sign=Math.sign(cross(dir,sub(p[0],J)))||1,y=q=>sign*cross(dir,sub(q,J));
+     let lowHeight=Infinity,hasRelief=false;
+     for(let n=0;n<p.length-1;n++){const q=p[n],h=y(q);if(x(q)<=-window)continue;if(h>tol*1.1&&h-lowHeight>tol*1.2){hasRelief=true;break}if(h>=-tol&&h<tol*1.4)lowHeight=Math.min(lowHeight,h)}
+     if(hasRelief)continue; // observed feature already retained
+     if(!p.slice(0,-1).some(q=>x(q)>-window&&y(q)>tol*1.2))continue;
+     for(const t of eligible){
+      if(near(J,t.p)>maxRise*1.7)continue;
+      const q=x(t.p[0])<x(t.p.at(-1))?t.p:t.p.slice().reverse();
+      for(let k=2;k<q.length;k++){
+       const peak=q[k],xp=x(peak),yp=y(peak);
+       if(xp> -Math.max(3,tol*1.6)||xp< -Math.min(32,refPixels*.10)||yp<Math.max(2.5,tol*1.75)||yp>maxRise||D(peak,J)>maxRise*1.8)continue;
+       for(let l=k-1;l>=1;l--){
+        const low=q[l],xl=x(low),yl=y(low);
+        if(xl< -window||xl>xp-Math.max(8,refPixels*.032)||yl< -tol||yl>tol*2||yp-yl<Math.max(2.8,tol*1.8))continue;
+        if(q.slice(l,k+1).some((a,z,b)=>z&&(x(a)<=x(b[z-1])||y(a)<-tol||y(a)>maxRise)))continue;
+        // At least two independent ridge samples agree with the preceding
+        // construction curve, not just with the transverse guide.
+        let overlap=0;for(let n=0;n<l;n++){const a=q[n];if(x(a)<xl-4&&y(a)>tol*1.5&&near(a,p)<Math.max(5.5,tol*3.2))overlap++}
+        if(overlap<2)continue;
+        let a=-1;for(let n=0;n<p.length-1;n++)if(x(p[n])<xl-4&&x(p[n])>xl-window*.8&&y(p[n])>tol&&near(p[n],q)<Math.max(7,tol*4))a=n;
+        if(a<1||!verify(low,peak)||!verify(peak,J))continue;
+        const mid=q.slice(l,k+1),newP=p.slice(0,a+1).concat(mid,J);
+        if(!verify(p[a],low)||newP.some((a,n)=>n&&D(a,newP[n-1])<.05))continue;
+        const score=overlap*2+yp-yl-Math.abs(yl)-D(peak,J)*.12;
+        if(!best||score>best.score)best={p:reverse?newP.reverse():newP,score};
+       }
+      }
+     }
+    }
+   }
+   if(best)result[i]={...v,p:best.p};
+  }
+  return result;
+ }
+ // A few samples in a small neighbourhood verify that the restored
+ // curve and its return to the junction are visible in the input.
+ function verifyReliefStroke(a,b){
+  const dx=b.x-a.x,dy=b.y-a.y,L=Math.hypot(dx,dy);if(L<4)return false;
+  const nx=-dy/L,ny=dx/L,N=Math.max(3,Math.min(28,Math.ceil(L/3))),sample=(x,y)=>{x=Math.round(x);y=Math.round(y);return x>=0&&y>=0&&x<w&&y<h?luma[y*w+x]:255};
+  let count=0,sum=0;
+  for(let i=1;i<=N;i++){
+   const t=i/(N+1),x=a.x+dx*t,y=a.y+dy*t;let best=0;
+   for(let j=-3;j<=3;j++){
+    const X=x+nx*j,Y=y+ny*j,c=sample(X,Y);let s=0;
+    for(const k of [2,4,6])s=Math.max(s,Math.min(sample(X-nx*k,Y-ny*k)-c,sample(X+nx*k,Y+ny*k)-c));
+    best=Math.max(best,s-Math.abs(j)*.32);
+   }
+   count+=+(best>=Math.max(2.6,faint*.80));sum+=Math.min(16,best)
+  }
+  return count/N>=.66&&sum/N>=Math.max(3.5,faint);
  }
  // Fair curves as if they had been drawn with a pattern ruler. Work on
  // the calibrated trace topology, not on raw pixel stairs. Corners,
@@ -1379,6 +1429,36 @@ function cleanDrawnPaths(input, tracks){
     const r=sub(b.a,a.a),t=cross(r,v)/den,f=cross(r,u)/den;if(t< -eps||t>1+eps||f< -eps||f>1+eps)continue;
     const q=t<eps?a.a:t>1-eps?a.b:f<eps?b.a:f>1-eps?b.b:along(a.a,a.b,t);
     mark(a,t,q);mark(b,f,q);intersections.push({a:a.j,b:b.j,q});
+   }
+  }
+  // Protect a shallow terminal drafting feature: the curve approaches a
+  // transverse guide, rises again on the same side, and joins it at the
+  // lateral endpoint. The nearby low point, crest and return are real
+  // geometry already recovered from the photograph, not expendable noise.
+  const guideTol=Math.max(.5,tolerance*.24),featureSpan=Math.max(28,Math.min(160,refPixels*.52));
+  const guideLines=vertices.flatMap((v,j)=>{if(j===0||v.closed||v.curved||v.p.length<2)return [];const a=v.p[0],b=v.p.at(-1),L=D(a,b);if(L<Math.max(46,refPixels*.30)||v.p.some(q=>distSeg(q,a,b)>guideTol))return [];return [{j,a,b,L,u:{x:(b.x-a.x)/L,y:(b.y-a.y)/L}}]});
+  for(let j=1;j<vertices.length;j++){
+   const v=vertices[j],p=v.p,N=p.length;if(!v.curved||v.closed||N<5)continue;
+   for(const reverse of [false,true]){
+    const index=k=>reverse?N-1-k:k,end=p[index(N-1)];
+    for(const g of guideLines){
+     if(g.j===j||distSeg(end,g.a,g.b)>guideTol)continue;
+     const side=q=>cross(g.u,sub(q,g.a)),t=q=>dot(g.u,sub(q,end));
+     let k=N-2,sign=0;
+     for(;k>=0;k--){if(Math.abs(t(p[index(k)]))>featureSpan)break;if(Math.abs(side(p[index(k)]))>tolerance*1.4){sign=Math.sign(side(p[index(k)]));break}}
+     if(!sign)continue;
+     // Start from the endpoint, find an authentic raised/lowered crest
+     // and the preceding near-contact. Preserve the full terminal span.
+     for(let peak=N-2;peak>k;peak--){
+      const h=sign*side(p[index(peak)]);if(h<Math.max(1.1,tolerance*.32))continue;
+      for(let low=peak-1;low>k;low--){
+       const l=sign*side(p[index(low)]);if(l< -guideTol||l>guideTol*2||h-l<Math.max(1.1,tolerance*.32))continue;
+       if(D(p[index(low)],p[index(peak)])<Math.max(4,tolerance*1.5)||D(p[index(peak)],end)<Math.max(3,tolerance))continue;
+       for(let z=low;z<N;z++)nodes[j][index(z)].fixed=nodes[j][index(z)].corner=true;
+       peak=k;break
+      }
+     }
+    }
    }
   }
   // A guide meeting a pre-existing moderate-angle vertex (e.g. the
@@ -1503,7 +1583,7 @@ function cleanDrawnPaths(input, tracks){
  const rawVectors=vectors;
  if(kind==='drawn'&&vectors.length<=110&&totalPoints<=2800){vectors=cleanDrawnPaths(vectors,tracks)}else if(kind==='drawn')limited=true;
  vectors=stripGrainlines(vectors,rawVectors);
- if(kind==='drawn'){const polished=polishJunctions(outline,vectors,refPixels);outline=polished.outline;vectors=polished.paths;const fair=fairDraftedCurves(outline,vectors,refPixels);outline=fair.outline;vectors=fair.paths;}
+ if(kind==='drawn'){const polished=polishJunctions(outline,vectors,refPixels);outline=polished.outline;vectors=restoreGuideRelief(outline,polished.paths,tracks,refPixels,verifyReliefStroke);const fair=fairDraftedCurves(outline,vectors,refPixels);outline=fair.outline;vectors=fair.paths;}
  return {reason:'ok',kind,outline,paths:vectors,enhanced,limited,inkCount,strokeInset,excludedLabels,annotationRegions};
 }
 `;
