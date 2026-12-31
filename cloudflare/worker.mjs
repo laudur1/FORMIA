@@ -1,3 +1,4 @@
+import landing from './landing.mjs';
 import {patchTrialShell} from './trial-shell.mjs';
 import {expireReviews} from './trial-identity.mjs';
 import { patchLanguagePreference36 } from './language-preference.mjs';
@@ -56,23 +57,30 @@ export default {
   // Only public assets are accessible; the editor is served through the authenticated API.
   const isShell=url.pathname==='/'||url.pathname==='/index.html';
   if(!isShell||!['GET','HEAD'].includes(req.method))return env.ASSETS.fetch(req);
+  const showLanding=!['registro','acceso','payment','open','PayerID','token','recovery_token','confirmation_token'].some(k=>url.searchParams.has(k));
+  let shellHtml,headers;
+  if(showLanding){
+   headers=new Headers({'content-type':'text/html; charset=utf-8','cache-control':'no-cache','x-content-type-options':'nosniff'});
+   if(req.method==='HEAD')return new Response(null,{headers});
+   shellHtml=landing;
+  }else{
   const requestHeaders=new Headers(req.headers);
   requestHeaders.delete('if-none-match');requestHeaders.delete('if-modified-since');
   const response=await env.ASSETS.fetch(new Request(req,{headers:requestHeaders}));
   if(!response.ok||!String(response.headers.get('content-type')).includes('text/html'))return response;
-  const headers=new Headers(response.headers);
+  headers=new Headers(response.headers);
   headers.delete('etag');headers.delete('content-length');headers.set('cache-control','no-cache');
   if(req.method==='HEAD')return new Response(null,{status:response.status,headers});
   const assetTag=response.headers.get('etag');
-  let shellHtml;
   if(assetTag&&shellPreferenceCache36?.etag===assetTag){shellHtml=shellPreferenceCache36.html;response.body?.cancel().catch(()=>{});}
   else{shellHtml=patchTrialShell(patchLanguagePreference36(await response.text()));if(assetTag)shellPreferenceCache36={etag:assetTag,html:shellHtml};}
+  }
   return new HTMLRewriter().on('head',{element(element){
     if(url.searchParams.has('registro')||url.searchParams.get('open')==='admin')return;
     element.prepend("<script async src=\"https://www.googletagmanager.com/gtm.js?id=GTM-54LNVKHS\"></script>\n<script>\n  window.dataLayer = window.dataLayer || [];\n  function gtag(){dataLayer.push(arguments);}\n  gtag('js', new Date());\n</script>",{html:true});
   }}).on('script#formia-i18n',{element(element){
     element.replace('<script src="/i18n-extra.js?v=35"></script><script id="formia-i18n" src="/i18n-runtime.js?v=35"></script>',{html:true});
-  }}).transform(new Response(shellHtml,{status:response.status,headers}));
+  }}).transform(new Response(shellHtml,{status:200,headers}));
  },
  async scheduled(event,env,ctx){ctx.waitUntil(stateStub(env).fetch('https://internal.invalid/__scheduled').then(async r=>{if(!r.ok)throw Error('Recordatorios pendientes: '+r.status);}).catch(e=>console.error(e.message)));}
 };
