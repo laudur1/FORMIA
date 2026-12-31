@@ -1384,6 +1384,47 @@ function cleanDrawnPaths(input, tracks){
   }
   return count/N>=.66&&sum/N>=Math.max(3.5,faint);
  }
+ // A guide may reach the neighbouring flank a few pixels before the real
+ // three-way corner. Join to the observed corner, not vice versa. Preserve
+ // all earlier junctions (including the interior raised sleeve feature).
+ function joinExteriorGuide(outline,paths,refPixels,verify){
+  if(outline.length<4||outline.length>450||paths.length>110)return paths;
+  const D=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),sub=(a,b)=>({x:a.x-b.x,y:a.y-b.y}),dot=(a,b)=>a.x*b.x+a.y*b.y,unit=p=>{const L=Math.hypot(p.x,p.y)||1;return{x:p.x/L,y:p.y/L}},clamp=(t)=>Math.max(0,Math.min(1,t));
+  const near=(q,a,b)=>{const d=sub(b,a),t=clamp(dot(sub(q,a),d)/(dot(d,d)||1));return {d:D(q,{x:a.x+d.x*t,y:a.y+d.y*t}),t}};
+  const tol=Math.max(.5,Math.min(1.5,refPixels*.005)),R=Math.max(7,Math.min(19,refPixels*.065)),minGuide=Math.max(75,refPixels*.45);
+  const inside=q=>{let yes=false;for(let i=0,j=outline.length-1;i<outline.length;j=i++){const a=outline[i],b=outline[j];if((a.y>q.y)!==(b.y>q.y)&&q.x<(b.x-a.x)*(q.y-a.y)/(b.y-a.y)+a.x)yes=!yes}return yes};
+  return paths.map((v,i)=>{
+   if(v.closed||v.curved||v.p.length<2)return v;
+   let p=v.p.slice(),A=p[0],B=p.at(-1),L=D(A,B);
+   if(L<minGuide||p.some(q=>near(q,A,B).d>tol))return v;
+   for(const reverse of [false,true]){
+    let q=reverse?p.slice().reverse():p.slice(),end=q.at(-1),axis=unit(sub(end,q[0]));
+    if(!outline.some((a,j)=>near(end,a,outline[(j+1)%outline.length]).d<=tol))continue;
+    let best=null;
+    for(let k=0;k<outline.length;k++){
+     const c=outline[k],d=D(c,end);if(d<.1||d>R||dot(sub(c,end),axis)<-tol)continue;
+     // Read the tangent over a few samples on each side; fairing may
+     // have inserted intermediate samples along the cap.
+     let a=outline[(k+outline.length-1)%outline.length],b=outline[(k+1)%outline.length];
+     for(let z=2;z<Math.min(8,outline.length/2)&&D(a,c)<R*1.25;z++)a=outline[(k+outline.length-z)%outline.length];
+     for(let z=2;z<Math.min(8,outline.length/2)&&D(b,c)<R*1.25;z++)b=outline[(k+z)%outline.length];
+     if(Math.min(D(a,c),D(b,c))<R*.85||dot(unit(sub(c,a)),unit(sub(b,c)))>.90)continue;
+     let anchor=q[q.length-2],along=dot(sub(end,anchor),axis);
+     for(let j=0;j<paths.length;j++)if(j!==i)for(const h of [paths[j].p[0],paths[j].p.at(-1)]){
+       if(!h)continue;const projection=near(h,q[0],end),s=dot(sub(end,h),axis);
+       if(projection.d<=tol*.25&&s>Math.max(35,R*2.3)&&s<along){anchor=h;along=s}
+     }
+     if(along<R*2.3||dot(unit(sub(c,anchor)),axis)<.984||!verify(anchor,c))continue;
+     let safe=true;
+     for(let t=.05;t<1;t+=.1){const u={x:anchor.x+(c.x-anchor.x)*t,y:anchor.y+(c.y-anchor.y)*t};if(!inside(u)&&!outline.some((a,j)=>near(u,a,outline[(j+1)%outline.length]).d<.3)){safe=false;break}}
+     if(!safe)continue;
+     if(!best||d<best.d)best={c,anchor,d};
+    }
+    if(best){const a=best.anchor,keep=q.filter((x,k)=>k<q.length-1&&dot(sub(x,a),axis)<-1e-5);keep.push(a,best.c);p=reverse?keep.reverse():keep}
+   }
+   return p.length>=2?{...v,p}:v;
+  })
+ }
  // Fair curves as if they had been drawn with a pattern ruler. Work on
  // the calibrated trace topology, not on raw pixel stairs. Corners,
  // small notches, line endpoints and real intersections are constraints,
@@ -1583,7 +1624,7 @@ function cleanDrawnPaths(input, tracks){
  const rawVectors=vectors;
  if(kind==='drawn'&&vectors.length<=110&&totalPoints<=2800){vectors=cleanDrawnPaths(vectors,tracks)}else if(kind==='drawn')limited=true;
  vectors=stripGrainlines(vectors,rawVectors);
- if(kind==='drawn'){const polished=polishJunctions(outline,vectors,refPixels);outline=polished.outline;vectors=restoreGuideRelief(outline,polished.paths,tracks,refPixels,verifyReliefStroke);const fair=fairDraftedCurves(outline,vectors,refPixels);outline=fair.outline;vectors=fair.paths;}
+ if(kind==='drawn'){const polished=polishJunctions(outline,vectors,refPixels);outline=polished.outline;vectors=restoreGuideRelief(outline,polished.paths,tracks,refPixels,verifyReliefStroke);const fair=fairDraftedCurves(outline,vectors,refPixels);outline=fair.outline;vectors=joinExteriorGuide(outline,fair.paths,refPixels,verifyReliefStroke);}
  return {reason:'ok',kind,outline,paths:vectors,enhanced,limited,inkCount,strokeInset,excludedLabels,annotationRegions};
 }
 `;

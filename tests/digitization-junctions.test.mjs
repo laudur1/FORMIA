@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {digitizationCoreSource} from '../cloudflare/digitization-core.mjs';
 const code=digitizationCoreSource.slice(digitizationCoreSource.indexOf('function polishJunctions('),digitizationCoreSource.indexOf('const rawVectors=vectors;'));
-const {polishJunctions:polish,fairDraftedCurves:fair,restoreGuideRelief:restore}=await import('data:text/javascript;base64,'+Buffer.from(code+'\nexport {polishJunctions,fairDraftedCurves,restoreGuideRelief};').toString('base64'));
+const {polishJunctions:polish,fairDraftedCurves:fair,restoreGuideRelief:restore,joinExteriorGuide:joinExterior}=await import('data:text/javascript;base64,'+Buffer.from(code+'\nexport {polishJunctions,fairDraftedCurves,restoreGuideRelief,joinExteriorGuide};').toString('base64'));
 const point=(x,y)=>({x,y}),P=p=>p.map(([x,y])=>point(x,y)),D=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 const poly=P([[100,50],[280,45],[350,95],[400,150],[440,210],[420,400],[150,420],[150,375],[125,375],[100,280]]);
 const guide=P([[100,200],[433.3333333333333,200]]),lateral=P([[350,200],[335,360]]),branch=P([[160,70],[220,135],[270,175],[295,190],[315,199],[337,196],[350,200]]);
@@ -70,3 +70,15 @@ for(const angle of [0,.64,1.56,2.9]){
  assert.deepEqual(restore(o,detected,[r],240,()=>true),detected,'no duplicate crest on repeated processing');
 }
 console.log('PASS downsampled lost relief recovery, photo evidence required, rotations and no duplicate feature');
+
+ // Join the guide to the original exterior vertex without flattening
+ // the independent interior relief or shifting the actual contour.
+ for(const theta of [0,.72,Math.PI/2,2.1]){
+  const tr=q=>point(q.x*Math.cos(theta)-q.y*Math.sin(theta)+500,q.x*Math.sin(theta)+q.y*Math.cos(theta)+500);
+  const o=poly.map(tr),v=paths.map(q=>({...q,p:q.p.map(tr)})),z=joinExterior(o,v,240,()=>true);
+  assert(D(z[0].p.at(-1),o[4])<1e-7,'exterior guide meets the real corner');
+  assert(D(z[0].p[1],v[1].p[0])<1e-7,'interior shared junction retained');
+  assert.deepEqual(z.slice(1),v.slice(1),'no interior relief or unrelated changes');
+  assert.deepEqual(joinExterior(o,v,240,()=>false),v,'no source evidence, no modification');
+ }
+ console.log('PASS true exterior convergence, intact interior relief, rotation and source evidence');
