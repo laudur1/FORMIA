@@ -40,7 +40,7 @@ export default "<!doctype html><html lang=\"es\"><head><meta charset=utf-8>\n"+
 " for(const [k,v] of new URLSearchParams(location.search))if(!dest.searchParams.has(k))dest.searchParams.set(k,v);\n"+
 " a.href=dest.href;\n"+
 "}\n"+
-"const files={\"05\": \"/portada/05_Tendido.png\", \"06\": \"/portada/06_Ahorro.png\", \"03\": \"/portada/03_Escalado.png\", \"Extraccion.mp4\": \"/portada/Extraccion.mp4?v=db55fd70\", \"07\": \"/portada/07_Ficha_tecnica.png\", \"215005.webp\": \"/portada/215005.webp\", \"02\": \"/portada/02_Elongacion.png\", \"En.mp4\": \"/portada/En.mp4?v=a89ef69b\", \"04\": \"/portada/04_Plano_vinculado.png\"};\n"+
+"const files={\"05\": \"/portada/05_Tendido.png\", \"06\": \"/portada/06_Ahorro.png\", \"03\": \"/portada/03_Escalado.png\", \"Extraccion.mp4\": \"/portada/Extraccion.mp4?v=db55fd70\", \"07\": \"/portada/07_Ficha_tecnica.png\", \"215005.webp\": \"/portada/215005.webp\", \"Elongacion.mp4\": \"/portada/Elongacion.mp4?v=0bce48e0\", \"En.mp4\": \"/portada/En.mp4?v=a89ef69b\", \"04\": \"/portada/04_Plano_vinculado.png\"};\n"+
 "const data=[\n"+
 "  [\n"+
 "    \"Trazado\",\n"+
@@ -59,7 +59,7 @@ export default "<!doctype html><html lang=\"es\"><head><meta charset=utf-8>\n"+
 "  ],\n"+
 "  [\n"+
 "    \"Elongación\",\n"+
-"    \"02\",\n"+
+"    \"Elongacion.mp4\",\n"+
 "    \"Indica el porcentaje y la dirección del ajuste. Compara el molde con el original antes de confirmar.\"\n"+
 "  ],\n"+
 "  [\n"+
