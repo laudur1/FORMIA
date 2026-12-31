@@ -22,3 +22,8 @@ assert(html.includes('id="d34annotationsPanel"')&&html.includes('id="d34ocrSkip"
 assert(html.includes("if(!preview&&o.t==='pattern'&&o.digital34?.annotations?.length)digital43DrawAnnotations(o)"));
 assert(html.includes("scaleFactor:quality.factor??null,outputFactor:quality.outputFactor||1,annotations"));
 console.log('PASS OCR cell assignment, measurement and source text separation, uncertainty, watermark exclusion, anchor transformation and isolated rendering');
+
+assert(html.includes('const annotations=[];')&&html.includes('texts:[],skipped:[]'),'written references are never transferred by new scans');
+assert(!html.includes("document.createTextNode(T('Mostrar texto en el plano'))"));
+assert(html.includes("el('name').value=T('Patrón digitalizado')")&&html.includes('o.name!==o.digital34?.autoName'),'source filename not used as default canvas label');
+console.log('PASS annotations consultation only and automatic filename label suppressed');

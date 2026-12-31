@@ -113,8 +113,130 @@ function digital40FindReference(rgba,w,h,roi=false){
   });
   const refined=q.map((p,i)=>{const u=lines[(i+3)%4],v=lines[i];if(!u||!v)return p;const det=u.vx*v.vy-u.vy*v.vx;if(Math.abs(det)<.3)return p;const t=((v.x-u.x)*v.vy-(v.y-u.y)*v.vx)/det,pt={x:u.x+t*u.vx,y:u.y+t*u.vy};return length(p,pt)<=Math.max(5,Math.min(...sides)*.07)?pt:p});
   const corners=refined.slice(first).concat(refined.slice(0,first)).map(p=>({x:p.x+.5,y:p.y+.5}));
+  // A filled cell enclosed by pencil can also be a connected quad.
+  // Require a real material/color transition away from the thin outline.
+  const mid={x:corners.reduce((a,p)=>a+p.x,0)/4,y:corners.reduce((a,p)=>a+p.y,0)/4};
+  const pix=(x,y)=>{x=Math.max(0,Math.min(w-1,Math.round(x)));y=Math.max(0,Math.min(h-1,Math.round(y)));let j=(y*w+x)*4;return [rgba[j],rgba[j+1],rgba[j+2]]};
+  let material=0;
+  for(let e=0;e<4;e++){const p=corners[e],q=corners[(e+1)%4],dx=q.x-p.x,dy=q.y-p.y,L=Math.hypot(dx,dy),nx=-dy/L,ny=dx/L,sgn=(mid.x-(p.x+q.x)/2)*nx+(mid.y-(p.y+q.y)/2)*ny>=0?1:-1,offset=Math.max(3,Math.min(10,L*.055));
+   let diffs=[],sum=[0,0,0];for(let t=.16;t<.87;t+=.085){let x=p.x+dx*t,y=p.y+dy*t,a=pix(x+sgn*nx*offset,y+sgn*ny*offset),b=pix(x-sgn*nx*offset,y-sgn*ny*offset),d=a.map((v,i)=>v-b[i]);diffs.push(d);for(let k=0;k<3;k++)sum[k]+=d[k]}
+   sum=sum.map(z=>z/diffs.length);let m=Math.hypot(...sum);
+   if(m>=10&&diffs.filter(z=>(z[0]*sum[0]+z[1]*sum[1]+z[2]*sum[2])/m>=6).length/diffs.length>=.66)material++;
+  }
+  if(material<3)continue;
   const color=Math.max(r,g,b)-Math.min(r,g,b),score=(qa/a)*.4+Math.min(1,tail/qa)*.25+(1-angle)*.25+Math.min(1,color/120)*.1;
   out.push({p:corners,score,area:qa});if(out.length>24){out.sort((a,b)=>b.score-a.score);out.length=12}
+ }
+ // Second pass: a pale reference on shaded paper may not be a single
+ // RGB component. Detect four sustained material transitions instead.
+ // Only run this bounded search when the faster region detector failed.
+ if(!out.length){
+  const k=Math.min(1,800/Math.max(w,h)),W=Math.round(w*k),H=Math.round(h*k),N=W*H,S=W+1;
+  if(W>=28&&H>=28){
+   const L=new Float32Array(N),U=new Float32Array(N),V=new Float32Array(N);
+   for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    let p=(Math.min(h-1,Math.floor((y+.5)*h/H))*w+Math.min(w-1,Math.floor((x+.5)*w/W)))*4,r=rgba[p],g=rgba[p+1],b=rgba[p+2],m=(r+g+b)/3,i=y*W+x;
+    L[i]=m;U[i]=180*(r-b)/Math.max(50,m);V[i]=180*(g-b)/Math.max(50,m);
+   }
+   function integral(A){let z=new Float64Array(S*(H+1));for(let y=1;y<=H;y++){let sum=0;for(let x=1;x<=W;x++){sum+=A[(y-1)*W+x-1];z[y*S+x]=sum+z[(y-1)*S+x]}}return z}
+   const A=integral(L),B=integral(U),C=integral(V),mean=(M,x,y,X,Y)=>(M[Y*S+X]-M[y*S+X]-M[Y*S+x]+M[y*S+x])/((X-x)*(Y-y));
+   const Xedge=new Float32Array(N),Yedge=new Float32Array(N);
+   function grad(x,y,vertical){
+    const a=vertical?[x-5,y-2,x-1,y+3]:[x-2,y-5,x+3,y-1],b=vertical?[x+1,y-2,x+5,y+3]:[x-2,y+1,x+3,y+5];
+    return Math.hypot(mean(A,...b)-mean(A,...a),1.2*(mean(B,...b)-mean(B,...a)),.7*(mean(C,...b)-mean(C,...a)));
+   }
+   for(let y=5;y<H-5;y++)for(let x=5;x<W-5;x++){let i=y*W+x;Xedge[i]=grad(x,y,true);Yedge[i]=grad(x,y,false)}
+   function runs(vert){
+    const M=vert?W:H,T=vert?H:W,edge=vert?Xedge:Yedge,at=(p,t)=>vert?edge[t*W+p]:edge[p*W+t],found=[],minRun=Math.max(22,Math.round(Math.min(W,H)*.045));
+    for(let p=7;p<M-7;p++){
+     let start=-1,bad=0,good=0,sum=0,last=0;
+     for(let t=6;t<T-6;t++){
+      let z=0;for(let j=-2;j<=2;j++)z=Math.max(z,at(p+j,t));
+      if(z>=5){if(start<0){start=t;good=0;sum=0}last=t;bad=0;good++;sum+=Math.min(48,z)}else if(start>=0)bad++;
+      if(start>=0&&(bad>Math.max(6,Math.round(T*.012))||t===T-7)){
+       const len=last-start+1;if(len>=minRun&&len<T*(roi?.96:.83)&&good/len>.74)found.push({p,start,end:last,len,score:sum/len});
+       start=-1;bad=0;
+      }
+     }
+    }
+    found.sort((a,b)=>b.score*Math.sqrt(b.len)-a.score*Math.sqrt(a.len));const take=[];
+    for(const a of found){if(take.some(b=>Math.abs(a.p-b.p)<7&&Math.min(a.end,b.end)-Math.max(a.start,b.start)>.65*Math.min(a.len,b.len)))continue;take.push(a);if(take.length>=65)break}
+    return take;
+   }
+   const vert=runs(true),hor=runs(false),proposals=[];
+   const sideFit=(vertical,fixed,lo,hi,inward)=>{
+    const E=vertical?Xedge:Yedge,M=vertical?W:H,T=vertical?H:W,at=(p,t)=>vertical?E[t*W+p]:E[p*W+t];
+    let a=0,b=0,aa=0,ab=0,n=0,good=0,sum=0,all=0,observed=[];
+    const pad=(hi-lo)*.13;
+    for(let t=Math.ceil(lo+pad);t<hi-pad;t+=2){
+     if(t<7||t>=T-7)continue;all++;let best=0,p0=fixed,peaks=[];
+     const narrow=p=>{const x=vertical?p:t,y=vertical?t:p;
+      const u=vertical?[x-2,y-2,x,y+3]:[x-2,y-2,x+3,y],v=vertical?[x,y-2,x+2,y+3]:[x-2,y,x+3,y+2];
+      return Math.hypot(mean(A,...v)-mean(A,...u),1.2*(mean(B,...v)-mean(B,...u)),.7*(mean(C,...v)-mean(C,...u)));
+     };
+     for(let p=Math.max(6,Math.round(fixed)-6);p<=Math.min(M-7,Math.round(fixed)+6);p++){let z=narrow(p);if(z>best){best=z;p0=p}if(z>=narrow(p-1)&&z>=narrow(p+1))peaks.push({p,z})}
+     if(best<4)continue;
+     // A cast shadow has a second exterior edge. Prefer the first strong
+     // local transition encountered when moving from the paper outwards.
+     const inner=peaks.filter(q=>q.z>=Math.max(4,best*.72)&&Math.abs(q.p-p0)<=4).sort((a,b)=>inward*(b.p-a.p))[0];if(inner)p0=inner.p;
+     good++;sum+=Math.min(45,at(p0,t));
+     let z0=narrow(p0),zm=narrow(p0-1),zp=narrow(p0+1),den=zm-2*z0+zp,q=p0+(den<-.01?Math.max(-.5,Math.min(.5,.5*(zm-zp)/den)):0);
+     n++;a+=t;b+=q;aa+=t*t;ab+=t*q;observed.push({t,q});
+    }
+    if(n<8||good/Math.max(1,all)<.76)return null;
+    const fit=(points)=>{let a=0,b=0,aa=0,ab=0,n=points.length;for(const {t,q} of points){a+=t;b+=q;aa+=t*t;ab+=t*q}const d=n*aa-a*a,slope=d?(n*ab-a*b)/d:0;return{slope,intercept:(b-slope*a)/n}};
+    let bestFit=fit(observed);
+    const errors=observed.map(v=>Math.abs(v.q-bestFit.intercept-bestFit.slope*v.t)).sort((a,b)=>a-b),tol=Math.max(1.1,errors[errors.length>>1]*2.2),inliers=observed.filter(v=>Math.abs(v.q-bestFit.intercept-bestFit.slope*v.t)<=tol);
+    if(inliers.length>=Math.max(8,observed.length*.65))bestFit=fit(inliers);
+    if(Math.abs(bestFit.slope)>.11)return null;
+    return {...bestFit,support:good/all,strength:sum/n};
+   };
+   // Rectangularity and a material change (not just a fine graphite line)
+   // must be independently supported by the inside/outside of every edge.
+   const contrast=(a,b,center)=>{
+    const dx=b.x-a.x,dy=b.y-a.y,L=Math.hypot(dx,dy),nx=-dy/L,ny=dx/L,pad=Math.max(4,Math.min(9,L*.045)),sign=(center.x-(a.x+b.x)/2)*nx+(center.y-(a.y+b.y)/2)*ny>=0?1:-1;
+    let samples=[],sum=[0,0,0];
+    for(let t=.14;t<=.86;t+=.06){
+     const x=a.x+t*dx,y=a.y+t*dy,i=Math.round(x+sign*nx*pad),j=Math.round(y+sign*ny*pad),o=Math.round(x-sign*nx*pad),p=Math.round(y-sign*ny*pad);
+     if(Math.min(i,j,o,p)<2||Math.max(i,o)>=W-2||Math.max(j,p)>=H-2)continue;
+     const dif=[mean(A,i-1,j-1,i+2,j+2)-mean(A,o-1,p-1,o+2,p+2),1.2*(mean(B,i-1,j-1,i+2,j+2)-mean(B,o-1,p-1,o+2,p+2)),.7*(mean(C,i-1,j-1,i+2,j+2)-mean(C,o-1,p-1,o+2,p+2))];
+     samples.push(dif);for(let k=0;k<3;k++)sum[k]+=dif[k];
+    }
+    if(samples.length<8)return null;sum=sum.map(q=>q/samples.length);
+    const m=Math.hypot(...sum);if(m<4.2)return null;
+    const support=samples.filter(q=>(q[0]*sum[0]+q[1]*sum[1]+q[2]*sum[2])/m>3).length/samples.length;
+    return support>=.65?{m,support}:null;
+   };
+   for(let i=0;i<vert.length;i++)for(let j=i+1;j<vert.length;j++){
+    let a=vert[i],b=vert[j];if(a.p>b.p)[a,b]=[b,a];
+    let width=b.p-a.p,y0=Math.max(a.start,b.start),y1=Math.min(a.end,b.end),height=y1-y0,lim=Math.max(12,width*.22);
+    if(width<23||height<23||width/height<.62||width/height>1.60||Math.abs(a.start-b.start)>lim||Math.abs(a.end-b.end)>lim)continue;
+    if(width*height<N*(roi?.010:.0006)||width*height>N*(roi?.78:.34))continue;
+    const fits=q=>Math.abs(q.start-a.p)<lim&&Math.abs(q.end-b.p)<lim&&q.len>width*.76&&q.len<width*1.24;
+    const top=hor.filter(q=>Math.abs(q.p-y0)<lim&&fits(q)).sort((a,b)=>b.score-a.score).slice(0,3),bottom=hor.filter(q=>Math.abs(q.p-y1)<lim&&fits(q)).sort((a,b)=>b.score-a.score).slice(0,3);
+    for(const t of top)for(const d of bottom){let hh=d.p-t.p;if(hh<23||width/hh<.7||width/hh>1.43)continue;
+     proposals.push({a,b,t,d,score:(a.score+b.score+t.score+d.score)*.25-Math.abs(width/hh-1)*7});
+    }
+   }
+   proposals.sort((a,b)=>b.score-a.score);
+   const accepted=[];
+   for(const {a,b,t,d} of proposals.slice(0,90)){
+    const l=sideFit(true,a.p,t.p,d.p,1),r=sideFit(true,b.p,t.p,d.p,-1),top=sideFit(false,t.p,a.p,b.p,1),bot=sideFit(false,d.p,a.p,b.p,-1);
+    if(!l||!r||!top||!bot)continue;
+    const meet=(v,h)=>{const x=(v.intercept+v.slope*h.intercept)/(1-v.slope*h.slope);return{x,y:h.intercept+h.slope*x}};
+    const q=[meet(l,top),meet(r,top),meet(r,bot),meet(l,bot)],center={x:q.reduce((s,p)=>s+p.x,0)/4,y:q.reduce((s,p)=>s+p.y,0)/4};
+    if(q.some(p=>p.x<5||p.y<5||p.x>=W-5||p.y>=H-5))continue;
+    const sides=q.map((p,i)=>length(p,q[(i+1)%4])),ratio=(sides[0]+sides[2])/(sides[1]+sides[3]);
+    if(ratio<.69||ratio>1.46||Math.max(...sides)/Math.min(...sides)>1.6)continue;
+    const edges=q.map((p,i)=>contrast(p,q[(i+1)%4],center));
+    if(edges.some(e=>!e)||edges.filter(e=>e.m>=7).length<3)continue;
+    let score=.60+.18*Math.min(...edges.map(e=>e.support))+.12*Math.min(1,edges.reduce((s,e)=>s+e.m,0)/64)+.10*(1-Math.abs(1-ratio));
+    if(accepted.some(v=>length(v.center,center)<Math.min(...sides)*.20))continue;
+    accepted.push({center,p:q.map(p=>({x:p.x*w/W,y:p.y*h/H})),area:area(q)*w*h/(W*H),score});
+    if(accepted.length>=8)break;
+   }
+   out.push(...accepted.map(({center,...v})=>v));
+  }
  }
  return out.sort((a,b)=>b.score-a.score).slice(0,8);
 }
@@ -926,15 +1048,48 @@ function cleanDrawnPaths(input, tracks){
         if(!close||rise<near*.6||probe.strength<4.6)continue;
         let m=0;for(let j=0;j<traced.length;j++)if(j>0&&j<traced.length-1)m=Math.max(m,distance(traced[j],a,q));
         const score=probe.ratio*8+probe.strength*.22+rise*.035-D(q,ep.a)*.105+Math.min(2,m*.25);
-        if(!best||score>best.score)best={reverse,dense,seed,a,q,probe,o,head,score};
+        if(!best||score>best.score)best={reverse,dense,seed,a,q,probe,o,g,head,score};
        }
       }
      }
     }
    }
-   if(best){let {reverse,dense,seed,q,probe,o,head}=best;
-    let p=regular(dense.slice(0,seed+1).concat(probe.p,[q]));v.p=reverse?p.reverse():p;v.curved=v.p.length>2;
-    let op=o.p.slice(),tip=head?op[0]:op.at(-1);if(D(q,tip)>near*.8){if(head)op.unshift(q);else op.push(q)}else if(head)op[0]=q;else op[op.length-1]=q;o.p=op;
+   if(best){let {reverse,dense,seed,q,probe,o,g,head}=best;
+    // The three real construction traces meet at the guide itself. The
+    // tiny hook above it was a scan remnant, not a second CAD junction.
+    // Intersect the longer lateral leg with the actual transverse guide.
+    let op=head?o.p.slice():o.p.slice().reverse(),joint=null;
+    for(let j=1;j<Math.min(4,op.length);j++){
+     const a=op[j-1],b=op[j],L=D(a,b);if(L<near*1.35)continue;
+     const u=unit(sub(b,a));
+     for(let h=1;h<g.p.length;h++){
+      const z=ray(a,u,g.p[h-1],g.p[h]);if(!z||D(q,z)>gap*1.6||z.t>Math.min(L,gap*1.65)||z.t< -gap*1.65)continue;
+      if(!joint||D(q,z)<joint.d)joint={x:z.x,y:z.y,d:D(q,z),j};
+     }
+     if(joint)break;
+    }
+    if(!joint){const z=proj(q,g.p);if(z&&z.d<gap*1.4)joint={x:z.x,y:z.y,d:z.d,j:1}}
+    if(joint){
+     const J={x:joint.x,y:joint.y},raw=dense.slice(0,seed+1).concat(probe.p,[q]);
+     // Distribute the small adjustment over the final short stretch to
+     // avoid an artificial elbow or a separate branch beyond the node.
+     let remaining=0;const total=Math.max(near*3,Math.min(55,D(q,J)*3+near*2));
+     for(let i=raw.length-1;i>=0;i--){if(i<raw.length-1)remaining+=D(raw[i],raw[i+1]);if(remaining>total)break;
+      const f=Math.max(0,1-remaining/total);raw[i]={x:raw[i].x+(J.x-q.x)*f*f,y:raw[i].y+(J.y-q.y)*f*f};
+     }
+     raw[raw.length-1]=J;
+     let p=regular(raw);p[p.length-1]=J;v.p=reverse?p.reverse():p;v.curved=v.p.length>2;
+     op=[J,...op.slice(joint.j).filter((p,i)=>i||D(J,p)>.05)];o.p=head?op:op.reverse();
+     // A straight transverse guide remains straight/continuous up to the
+     // common node, instead of preserving a small jagged scan excursion.
+     const ga=g.p[0],gb=g.p.at(-1);
+     if(g.p.every(p=>distance(p,ga,gb)<Math.max(near,refPixels*.021))){
+      g.p=[ga,J,gb].filter((p,i,a)=>i===0||D(p,a[i-1])>.05);g.curved=false;
+     }
+    }else{
+     let p=regular(dense.slice(0,seed+1).concat(probe.p,[q]));v.p=reverse?p.reverse():p;v.curved=v.p.length>2;
+     let op=o.p.slice(),tip=head?op[0]:op.at(-1);if(D(q,tip)>near*.8){if(head)op.unshift(q);else op.push(q)}else if(head)op[0]=q;else op[op.length-1]=q;o.p=op;
+    }
     // Separate duplicate short continuation, while keeping other independent
     // marks and actual arrowheads.
     for(let j=kept.length-1;j>=0;j--){let b=kept[j];if(b===v||b===o||b.closed||b.p.length<2||len(b)>longLen*1.25)continue;
@@ -1018,6 +1173,29 @@ function cleanDrawnPaths(input, tracks){
    if(end(a)||end(b))continue;
    if(attached(a)!==attached(b)&&Math.max(...[a,b].map(q=>Math.min(...guides.map(o=>nearest(q,o.p)))))>Math.max(1.3,L*.4))kept.splice(j,1);
   }
+  // If tracing merged a curved branch into the transverse guide after
+  // their real three-way junction, remove only the duplicated continuation.
+  // The independent transverse guide already represents that geometry.
+  for(const v of kept){
+   if(v.closed||!v.curved||v.p.length<4)continue;
+   for(const head of [false,true]){
+    let p=head?v.p.slice().reverse():v.p.slice(),best=null;
+    for(const g of kept){
+     if(g===v||g.closed||!lineLike(g)||len(g)<longLen*2)continue;
+     if(nearest(p.at(-1),g.p)>near*.34)continue;
+     for(let j=p.length-2;j>=2;j--){
+      const J=p[j],foot=proj(J,g.p);
+      if(!foot||foot.d>near*.34||p.slice(j).some(x=>nearest(x,g.p)>near*.34))break;
+      if(length(p.slice(j))<near*2)continue;
+      const lateral=kept.find(o=>o!==v&&o!==g&&!o.closed&&len(o)>longLen&&[o.p[0],o.p.at(-1)].some(x=>D(x,J)<near*.55));
+      if(!lateral)continue;
+      const end=D(lateral.p[0],J)<D(lateral.p.at(-1),J)?0:lateral.p.length-1,shared={x:foot.x,y:foot.y};
+      if(!best||j<best.j)best={j,lateral,end,shared};
+     }
+    }
+    if(best){let q=p.slice(0,best.j+1);q[q.length-1]=best.shared;v.p=head?q.reverse():q;best.lateral.p[best.end]=best.shared;break}
+   }
+  }
   // Suppress small duplicated strokes only when their samples coincide
   // with a longer recovered branch; real darts/parallel guides remain.
   for(let i=kept.length-1;i>=0;i--){let a=kept[i];if(a.closed||a.p.length<2)continue;let q=densePoints(a.p,3),L=len(a);
@@ -1031,13 +1209,69 @@ function cleanDrawnPaths(input, tracks){
   let run=[];const flush=()=>{if(run.length>=2&&length(run)>1.4){let p=regular(run);clipped.push({...v,p,curved:p.length>2&&v.curved})}run=[]};
   for(let i=1;i<v.p.length;i++){let a=v.p[i-1],b=v.p[i],u=sub(b,a),ts=[0,1];
    for(let j=1;j<boundary.length;j++){const c=boundary[j-1],d=boundary[j],z=sub(d,c),den=u.x*z.y-u.y*z.x;if(Math.abs(den)<1e-8)continue;let r=sub(c,a),t=(r.x*z.y-r.y*z.x)/den,f=(r.x*u.y-r.y*u.x)/den;if(t>1e-7&&t<1-1e-7&&f>=0&&f<=1)ts.push(t)}
-   ts.sort((a,b)=>a-b);for(let j=1;j<ts.length;j++){let l=ts[j-1],r=ts[j];if(r-l<1e-8)continue;let t=(l+r)/2,q={x:a.x+u.x*t,y:a.y+u.y*t};if(!inside(outline,q.x,q.y)&&nearBoundary(q)>1e-5){flush();continue}let x={x:a.x+u.x*l,y:a.y+u.y*l},y={x:a.x+u.x*r,y:a.y+u.y*r};if(run.length&&D(run.at(-1),x)>.01)flush();if(!run.length)run.push(x);if(D(run.at(-1),y)>.001)run.push(y)}
+   ts.sort((a,b)=>a-b);for(let j=1;j<ts.length;j++){let l=ts[j-1],r=ts[j];if(r-l<1e-8)continue;let t=(l+r)/2,q={x:a.x+u.x*t,y:a.y+u.y*t};if(!inside(outline,q.x,q.y)&&nearBoundary(q)>.10){flush();continue}let x={x:a.x+u.x*l,y:a.y+u.y*l},y={x:a.x+u.x*r,y:a.y+u.y*r};if(run.length&&D(run.at(-1),x)>.01)flush();if(!run.length)run.push(x);if(D(run.at(-1),y)>.001)run.push(y)}
   }flush()
  }
  return clipped;
 }
 
+ // A grainline is an annotation, not a cutting/construction stroke.
+ // Detect the straight shaft and its short inward-facing arrow wings
+ // together, independently of orientation. A plain straight guide is
+ // never discarded on length or orientation alone.
+ function stripGrainlines(paths,raw){
+  if(paths.length>140)return paths;
+  const d=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),len=p=>p.reduce((s,a,i)=>i?s+d(a,p[i-1]):0,0),dot=(a,b)=>a.x*b.x+a.y*b.y,sub=(a,b)=>({x:a.x-b.x,y:a.y-b.y});
+  const tol=Math.max(2.5,refPixels*.018),tipTol=Math.max(5,refPixels*.045),minShaft=Math.max(40,refPixels*.46);
+  const lines=paths.map((v,i)=>{let p=v.p,a=p[0],b=p.at(-1),L=d(a,b);if(v.closed||p.length<2||L<minShaft*.35||len(p)>L*1.035)return null;let u={x:(b.x-a.x)/L,y:(b.y-a.y)/L};if(p.some(q=>Math.abs((q.x-a.x)*u.y-(q.y-a.y)*u.x)>tol))return null;return {i,a,b,u,L}}).filter(Boolean);
+  const removed=new Set(),sources=[...paths.map((v,i)=>({v,i})),...raw.map(v=>({v,i:-1}))];
+  const boundaryDistance=q=>{let best=Infinity;for(let j=0;j<outline.length;j++){let a=outline[j],b=outline[(j+1)%outline.length],u=sub(b,a),t=Math.max(0,Math.min(1,dot(sub(q,a),u)/(dot(u,u)||1)));best=Math.min(best,d(q,{x:a.x+t*u.x,y:a.y+t*u.y}))}return best};
+  for(const root of lines.slice().sort((a,b)=>b.L-a.L)){
+   if(removed.has(root.i))continue;let {a,u}=root,lo=0,hi=root.L,ids=new Set([root.i]),changed=true;
+   const coord=q=>dot(sub(q,a),u),off=q=>Math.abs((q.x-a.x)*u.y-(q.y-a.y)*u.x);
+   while(changed){changed=false;for(const v of lines){if(ids.has(v.i)||removed.has(v.i)||off(v.a)>tol||off(v.b)>tol||Math.abs(dot(v.u,u))<.99)continue;let x=coord(v.a),y=coord(v.b),l=Math.min(x,y),h=Math.max(x,y);if(l>hi+tipTol||h<lo-tipTol)continue;ids.add(v.i);lo=Math.min(lo,l);hi=Math.max(hi,h);changed=true}}
+   let L=hi-lo;if(L<minShaft)continue;
+   const ends=[{x:a.x+lo*u.x,y:a.y+lo*u.y},{x:a.x+hi*u.x,y:a.y+hi*u.y}],wings=[[],[]],maxWing=Math.min(L*.22,Math.max(13,refPixels*.30));
+   for(let k=0;k<2;k++){
+    const tip=ends[k],dir=k? -1:1;
+    for(const {v,i} of sources){if(v.closed||ids.has(i)||v.p.length<2||removed.has(i))continue;
+     // Raw traces sometimes join a wing to the shaft: inspect the short
+     // terminal branch as well as independent short paths.
+     let ps=v.p,segments=[];if(len(ps)<=maxWing*1.5)segments.push([ps[0],ps.at(-1),i]);else if(i<0){for(let j=1;j<ps.length;j++)segments.push([ps[j-1],ps[j],-1])}
+     for(let [p,q,index] of segments){if(d(q,tip)<d(p,tip))[p,q]=[q,p];let l=d(p,q);if(l<Math.max(3,tol*.9)||l>maxWing||d(p,tip)>tipTol)continue;
+      let vq=sub(q,p),forward=dot(vq,u)*dir,side=vq.x*u.y-vq.y*u.x;
+      if(forward< -tol*.5||forward>l*.96||Math.abs(side)<Math.max(2,l*.24)||Math.abs(side)>maxWing)continue;
+      // An attached real construction reaching another contour is not a wing.
+      if(boundaryDistance(q)<tol*.65&&boundaryDistance(tip)>tipTol)continue;
+      if(!wings[k].some(z=>d(z.q,q)<tol))wings[k].push({q,side,index});
+     }
+    }
+   }
+   const vshape=k=>wings[k].some(v=>wings[k].some(z=>v.side*z.side<0));
+   const both=wings[0].length&&wings[1].length;
+   // A real long construction branch is commonly connected at one or
+   // both endpoints (even if a short nearby stroke resembles an arrow).
+   const attached=ends.some(q=>paths.some((v,i)=>{
+    if(ids.has(i)||v.closed||v.p.length<2||len(v.p)<minShaft*.60)return false;
+    for(let j=1;j<v.p.length;j++){const a=v.p[j-1],b=v.p[j],u=sub(b,a),t=Math.max(0,Math.min(1,dot(sub(q,a),u)/(dot(u,u)||1)));if(d(q,{x:a.x+t*u.x,y:a.y+t*u.y})<tipTol*.8)return true}return false
+   }));
+   if(attached)continue;
+   const free=ends.every(q=>boundaryDistance(q)>tol*1.2);
+   const one=free&&(vshape(0)||vshape(1)||(L>refPixels*.85&&wings.some(ws=>ws.some(z=>Math.abs(z.side)>tol*1.6))));
+   if(!both&&!one)continue;
+   for(const i of ids)removed.add(i);
+   for(const ws of wings)for(const z of ws)if(z.index>=0)removed.add(z.index);
+   // Remove matching final short wing even when the useful arrow evidence
+   // came from the raw trace, but preserve any longer crossing guide.
+   for(let i=0;i<paths.length;i++){const v=paths[i];if(v.closed||v.p.length<2||len(v.p)>maxWing*1.5)continue;
+    if(wings.some((ws,k)=>ws.some(z=>Math.min(d(v.p[0],ends[k])+d(v.p.at(-1),z.q),d(v.p.at(-1),ends[k])+d(v.p[0],z.q))<tipTol+tol)))removed.add(i);
+   }
+  }
+  return removed.size?paths.filter((_,i)=>!removed.has(i)):paths;
+ }
+ const rawVectors=vectors;
  if(kind==='drawn'&&vectors.length<=110&&totalPoints<=2800){vectors=cleanDrawnPaths(vectors,tracks)}else if(kind==='drawn')limited=true;
+ vectors=stripGrainlines(vectors,rawVectors);
  return {reason:'ok',kind,outline,paths:vectors,enhanced,limited,inkCount,strokeInset,excludedLabels,annotationRegions};
 }
 `;

@@ -17,3 +17,25 @@ const source=(o,k)=>({x:(anchor.x-c.x-o.x)/k,y:(anchor.y-c.y-o.y)/k});let start=
 for(let i=0;i<50;i++){const q=zoom(offset,z,1.18,anchor,c);offset=q.offset;z=q.zoom;let p=source(offset,z);assert(Math.abs(p.x-start.x)<1e-9&&Math.abs(p.y-start.y)<1e-9);}
 for(let i=0;i<50;i++){const q=zoom(offset,z,1/1.18,anchor,c);offset=q.offset;z=q.zoom;let p=source(offset,z);assert(Math.abs(p.x-start.x)<1e-9&&Math.abs(p.y-start.y)<1e-9);}
 console.log('PASS square, rotated, perspective, neutral/colored, ambiguous, no reference, border rejection and cursor anchored zoom at both bounds');
+
+// Low-contrast beige card on unevenly illuminated grey paper. Its colour
+// overlaps the background, but the four sustained material edges survive.
+function shadedReference(withCard=true,onlyPencil=false){
+ const a=new Uint8ClampedArray(w*h*4);
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const light=183+16*Math.sin(x/180)+23*Math.cos(y/155);
+  const inside=x>=94&&x<218&&y>=347&&y<471;
+  const shadow=x>=91&&x<221&&y>=345&&y<476;
+  const pencil=(Math.abs(x-94)<1.4||Math.abs(x-218)<1.4)&&y>=347&&y<=471||(Math.abs(y-347)<1.4||Math.abs(y-471)<1.4)&&x>=94&&x<=218;
+  const c=withCard&&inside?[light+10,light+3,light-9]:withCard&&shadow?[light-10,light-14,light-14]:onlyPencil&&pencil?[light-48,light-48,light-48]:[light,light-1,light-2];
+  a.set([...c,255],(y*w+x)*4);
+ }
+ return a;
+}
+const pale=find(shadedReference(),w,h);
+assert.equal(pale.length,1,JSON.stringify(pale));
+const paleExpected=[[94,347],[218,347],[218,471],[94,471]];
+assert(pale[0].p.every((p,i)=>Math.hypot(p.x-paleExpected[i][0],p.y-paleExpected[i][1])<7),JSON.stringify(pale));
+assert.equal(find(shadedReference(false,true),w,h).length,0,'pencil-only square is not a separate calibration card');
+assert.equal(find(shadedReference(false,false),w,h).length,0,'smooth shade is not a calibration card');
+console.log('PASS low-contrast beige reference with uneven lighting, and false-square rejection');

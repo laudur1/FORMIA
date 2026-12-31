@@ -86,4 +86,28 @@ assert(topology.paths.some(v=>v.curved&&Math.min(...v.p.map(q=>q.y))<150&&Math.m
 const borderDistance=q=>Math.min(...topology.outline.map((a,i)=>{const b=topology.outline[(i+1)%topology.outline.length],dx=b.x-a.x,dy=b.y-a.y,t=Math.max(0,Math.min(1,((q.x-a.x)*dx+(q.y-a.y)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(q.x-a.x-t*dx,q.y-a.y-t*dy)}));
 assert(topology.paths.some(v=>v.p.length>=2&&Math.abs(v.p[0].y-260)<8&&Math.abs(v.p.at(-1).y-260)<8&&Math.abs(v.p[0].x-v.p.at(-1).x)>320&&borderDistance(v.p[0])<.01&&borderDistance(v.p.at(-1))<.01),'transverse guide reaches both boundaries');
 assert(topology.outline.some(q=>Math.abs(q.x-270)<7&&Math.abs(q.y-453)<7),'genuine edge step preserved');
+const hd=topology.paths.find(v=>v.curved&&Math.min(...v.p.map(q=>q.y))<150&&Math.max(...v.p.map(q=>q.x))>475);
+const joint=hd.p[0].y>hd.p.at(-1).y?hd.p[0]:hd.p.at(-1);
+const guide=topology.paths.find(v=>Math.abs(v.p[0].y-260)<8&&Math.abs(v.p.at(-1).y-260)<8&&Math.abs(v.p[0].x-v.p.at(-1).x)>320);
+const lateral=topology.paths.find(v=>v!==hd&&Math.min(...v.p.map(q=>q.x))>495&&Math.max(...v.p.map(q=>q.y))>450);
+const distanceTo=(q,p)=>Math.min(...p.slice(1).map((b,i)=>{const a=p[i],dx=b.x-a.x,dy=b.y-a.y,t=Math.max(0,Math.min(1,((q.x-a.x)*dx+(q.y-a.y)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(q.x-a.x-t*dx,q.y-a.y-t*dy)}));
+assert(lateral&&distanceTo(joint,lateral.p)<1e-6&&distanceTo(joint,guide.p)<1e-6,'curve, lateral and transverse guide meet at one exact point');
 console.log('PASS intersecting curve, transverse guide and actual contour step');
+
+// Grainline classification is orientation independent and requires
+// arrow evidence plus a shaft. Ordinary attached construction survives.
+const markSource=digitizationCoreSource.slice(digitizationCoreSource.indexOf('function stripGrainlines('),digitizationCoreSource.indexOf('const rawVectors=vectors;'));
+const {stripGrainlines}=await import('data:text/javascript;base64,'+Buffer.from('const refPixels=100,outline=[{x:0,y:0},{x:600,y:0},{x:600,y:600},{x:0,y:600}];'+markSource+'\nexport {stripGrainlines};').toString('base64'));
+const stroke=(...pairs)=>({p:pairs.map(([x,y])=>({x,y})),closed:false,curved:false});
+for(const angle of [0,Math.PI/2,Math.PI/4]){
+ const u=[Math.cos(angle),Math.sin(angle)],n=[-u[1],u[0]],p=(t,s=0)=>[300+t*u[0]+s*n[0],300+t*u[1]+s*n[1]];
+ const base=stroke(p(-160),p(0)),rest=stroke(p(0),p(160)),a=stroke(p(-160),p(-144,8)),b=stroke(p(160),p(145,-8));
+ const guide=stroke(p(0,-95),p(0,100)),plain=stroke(p(-100,50),p(100,50));
+ assert.deepEqual(stripGrainlines([base,rest,a,b,guide,plain],[base,rest,a,b,guide,plain]),[guide,plain],'shaft, fragmented shaft and wings removed at each orientation');
+ assert.deepEqual(stripGrainlines([base,rest,guide,plain],[base,rest,guide,plain]),[base,rest,guide,plain],'no arrows, no removal');
+ const attached=stroke(p(-160,-90),p(-160,90));
+ assert(stripGrainlines([base,rest,a,b,attached],[base,rest,a,b,attached]).includes(base),'construction junction at shaft end is protected');
+ const one=stroke(p(160),p(143,9));
+ assert.deepEqual(stripGrainlines([base,rest,one,guide],[base,rest,one,guide]),[guide],'single isolated arrow and shaft removed');
+}
+console.log('PASS grainline shafts and arrowheads are excluded in horizontal, vertical and diagonal orientations; construction lines protected');
