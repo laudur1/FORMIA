@@ -1,0 +1,85 @@
+#grading63Panel.gradeCAD{inset:0!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;min-width:0!important;min-height:0!important;transform:none!important;border:0!important;border-radius:0!important;background:#031b30!important;color:#f5faff!important;--line:1px solid #39627e;--rail:clamp(46px,4.6vw,76px);--bar:clamp(46px,6.5vh,65px);--gap:clamp(6px,1.35vh,16px);color-scheme:dark;z-index:9999!important}
+#grading63Panel.gradeCAD *{box-sizing:border-box}
+#grading63Panel.gradeCAD .g63-head{padding:4px 16px!important;background:linear-gradient(100deg,#082940,#021629)!important;border-bottom:var(--line);height:var(--bar);cursor:default;flex:none}
+#grading63Panel.gradeCAD .g63-head-left,#grading63Panel.gradeCAD .g63-head-left strong,#grading63Panel.gradeCAD .g63-head-icon{font:700 clamp(17px,1.8vw,30px) system-ui!important;color:white!important}
+#grading63Panel.gradeCAD .g63-head-icon{width:auto!important;height:auto!important;border:none!important;border-right:var(--line)!important;border-radius:0!important;padding-right:18px}
+#grading63Panel.gradeCAD .g63-body{display:grid!important;grid-template-columns:var(--rail) minmax(0,1fr);padding:0!important;gap:0!important;overflow:hidden!important;grid-template-rows:minmax(0,1fr)}
+#grading63Panel.gradeCAD .g63-tabs,#grading63Panel.gradeCAD .g63-resize,#grading63Panel.gradeCAD .cadOptions[hidden],#grading63Panel.gradeCAD #gradeSelectedLabel27{display:none!important}
+#grading63Panel.gradeCAD .g63-main{display:grid!important;grid-template-columns:minmax(0,1fr) clamp(320px,34vw,620px)!important;grid-template-rows:minmax(0,1fr);height:100%!important;gap:0!important}
+#grading63Panel.gradeCAD .g63-right{grid-column:1;grid-row:1;min-width:0}
+#grading63Panel.gradeCAD .g63-left{display:flex;flex-direction:column;gap:var(--gap);height:100%!important;overflow:auto;min-width:0;border-left:var(--line);padding:var(--gap)}
+#grading63Panel.gradeCAD .cadTools{display:flex;flex-direction:column;align-items:center;gap:5px;padding-top:2vh;overflow:auto;border-right:var(--line)}
+#grading63Panel.gradeCAD .cadTools button{width:78%!important;aspect-ratio:1;min-width:0!important;flex:none;padding:0!important;border:1px solid transparent!important;background:transparent!important;display:grid;place-items:center}
+#grading63Panel.gradeCAD .cadTools button:hover,#grading63Panel.gradeCAD .cadTools button[aria-pressed=true],#grading63Panel.gradeCAD .cadTools button[aria-expanded=true]{background:#124e8c!important;border-color:#3286cd!important}
+#grading63Panel.gradeCAD .cadTools svg{width:55%;color:white}
+#grading63Panel.gradeCAD .cadOptions{position:absolute;left:var(--rail);top:var(--bar);padding:14px;width:min(390px,100% - var(--rail));max-height:calc(100% - var(--bar));overflow:auto;border:var(--line);background:#08263d;z-index:6;box-shadow:0 10px 30px #00101eb0}
+#grading63Panel.gradeCAD .cadTitle{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;font-weight:bold}
+#grading63Panel.gradeCAD .cadOptions .g63-pointRow{padding:6px 0!important;gap:8px!important}
+#grading63Panel.gradeCAD .cadOptions label,#grading63Panel.gradeCAD .cadOptions button,#grading63Panel.gradeCAD .cadOptions select{font-size:14px!important;color:white!important;max-width:100%}
+#grading63Panel.gradeCAD #g63Preview{position:relative;background:#02172a!important;padding:28px 10px 6px 47px!important;border:none!important;border-radius:0!important}
+#grading63Panel.gradeCAD .g63-previewCanvas{position:relative;border:0!important;border-radius:0!important;background-color:#001427!important;background-image:linear-gradient(#0b2a42 1px,transparent 1px),linear-gradient(90deg,#0b2a42 1px,transparent 1px)!important}
+#grading63Panel.gradeCAD.noGrid .g63-previewCanvas{background-image:none!important}
+#grading63Panel.gradeCAD #g63Preview .g63-previewInner,#grading63Panel.gradeCAD #g63Preview svg{background:transparent!important}
+#grading63Panel.gradeCAD .cadX,#grading63Panel.gradeCAD .cadY{position:absolute;pointer-events:none;left:47px;top:0;width:calc(100% - 57px);height:28px}
+#grading63Panel.gradeCAD .cadY{left:0;top:28px;width:47px;height:calc(100% - 40px - clamp(34px,5vh,48px))}
+#grading63Panel.gradeCAD #g63Preview:before{content:'mm';position:absolute;left:10px;top:5px;font-size:12px}
+#grading63Panel.gradeCAD .g63-previewToolbar{order:3;flex:none;flex-wrap:nowrap;gap:4px;margin:6px 0 0;height:clamp(34px,5vh,48px)}
+#grading63Panel.gradeCAD .g63-pan25{flex-wrap:nowrap}
+#grading63Panel.gradeCAD .g63-previewToolbar button{min-width:32px!important;height:clamp(32px,4.8vh,46px)!important;font-size:17px!important;padding:0 5px!important}
+#grading63Panel.gradeCAD #gradeDirections27,#grading63Panel.gradeCAD .g63-tableBox,#grading63Panel.gradeCAD .cadLocks{border:var(--line)!important;border-radius:12px!important;background:#031d32!important;overflow:hidden;flex:none}
+#grading63Panel.gradeCAD #gradeDirections27{position:relative;height:clamp(144px,25vh,270px);padding:0!important;display:block!important}
+#grading63Panel.gradeCAD #g63PointSel,#grading63Panel.gradeCAD .cadLocks strong,#grading63Panel.gradeCAD .g63-table th{background:#0a2a44!important;color:white!important;font-size:clamp(14px,1.2vw,21px)!important}
+#grading63Panel.gradeCAD #g63PointSel{height:clamp(32px,4.5vh,48px);width:100%!important;border:none!important;border-bottom:var(--line)!important;font-weight:700}
+#grading63Panel.gradeCAD .axisCross{position:absolute;top:60%;left:50%;width:35%;height:33%;transform:translate(-50%,-50%);background:linear-gradient(white,white) center/100% 1px no-repeat,linear-gradient(white,white) center/1px 100% no-repeat;pointer-events:none}
+#grading63Panel.gradeCAD .axisCross:before{content:'';position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:14px;height:14px;background:#1688ff;border-radius:50%}
+#grading63Panel.gradeCAD .axisCross b{position:absolute;bottom:60%;left:57%;background:white;color:#032231;padding:1px 6px;border-radius:5px}
+#grading63Panel.gradeCAD #gradeDirections27 button{position:absolute;transform:translate(-50%,-50%);top:60%;left:50%;font-size:clamp(13px,1.1vw,18px)!important;padding:3px 7px!important;min-width:0!important;white-space:nowrap;line-height:1.2;height:auto!important}
+#grading63Panel.gradeCAD #gradeDirections27 [data-grade-dir27="x:-1"]{left:22%}
+#grading63Panel.gradeCAD #gradeDirections27 [data-grade-dir27="x:1"]{left:78%}
+#grading63Panel.gradeCAD #gradeDirections27 [data-grade-dir27="y:1"]{top:36%}
+#grading63Panel.gradeCAD #gradeDirections27 [data-grade-dir27="y:-1"]{top:84%}
+#grading63Panel.gradeCAD #gradeDirections27 #gradeAuto27{top:86%;left:20%;font-size:11px!important}
+#grading63Panel.gradeCAD .g63-tableBox{height:auto!important;flex:1 1 auto;min-height:150px;overflow:auto!important}
+#grading63Panel.gradeCAD .g63-table{table-layout:fixed;width:100%!important;min-width:0!important}
+#grading63Panel.gradeCAD .g63-table td,#grading63Panel.gradeCAD .g63-table th{padding:clamp(3px,.64vh,8px) 4px!important;border-bottom:var(--line)!important;font-size:clamp(14px,1.18vw,20px)!important;color:white!important;overflow-wrap:anywhere}
+#grading63Panel.gradeCAD .g63-table td{background:#031d32!important;box-shadow:none!important}
+#grading63Panel.gradeCAD .g63-table tr.active td{background:#103450!important}
+#grading63Panel.gradeCAD .g63-table input[type=number]{height:clamp(27px,4.05vh,46px)!important;background:#02192d!important;border:var(--line)!important;border-radius:7px!important;color:white!important;font-size:inherit!important;min-width:0!important}
+#grading63Panel.gradeCAD .g63-table input:focus{outline:2px solid #62ccff!important}
+#grading63Panel.gradeCAD .swatch{width:19px;height:19px;vertical-align:middle}
+#grading63Panel.gradeCAD .cadLocks strong{display:block;padding:6px 14px;border-bottom:var(--line)}
+#grading63Panel.gradeCAD .cadLocks label{display:flex;align-items:center;gap:10px;padding:4px 14px;color:white!important;font-size:clamp(14px,1.1vw,19px)}
+#grading63Panel.gradeCAD .cadLocks input{width:18px;height:18px;accent-color:#007ffc}
+#grading63Panel.gradeCAD #g63Status{color:#b4d0e7!important;line-height:1.3;max-height:3.9em;overflow:auto;flex:none}
+#grading63Panel.gradeCAD .g63-actions{display:grid!important;grid-template-columns:1fr 1fr;position:sticky;bottom:0;background:#031b30;z-index:2;flex:none}
+#grading63Panel.gradeCAD .g63-actions button{width:100%!important;height:clamp(38px,5.7vh,58px)!important;font-size:clamp(16px,1.4vw,24px)!important;color:white!important;background:#092840!important;border:var(--line)!important}
+#grading63Panel.gradeCAD .g63-actions .primary{background:#096ee8!important;border-color:#499eff!important}
+@media(max-width:850px){
+#grading63Panel.gradeCAD #g63Preview{padding-left:34px!important}
+#grading63Panel.gradeCAD .cadY{width:34px}
+#grading63Panel.gradeCAD .cadX{left:34px;width:calc(100% - 44px)}
+#grading63Panel.gradeCAD .g63-previewToolbar{margin-left:-30px}
+#grading63Panel.gradeCAD .g63-pan25 button,#grading63Panel.gradeCAD .g63-previewToolbar button{min-width:27px!important;width:auto;padding:0 3px!important;font-size:14px!important}
+}
+@media(max-width:710px){
+#grading63Panel.gradeCAD .g63-main{grid-template-columns:minmax(0,1fr)!important;grid-template-rows:48% 52%}
+#grading63Panel.gradeCAD .g63-head-icon{display:none!important}
+#grading63Panel.gradeCAD .g63-left{border-top:var(--line)}
+#grading63Panel.gradeCAD .g63-tableBox{min-height:218px}
+#grading63Panel.gradeCAD .g63-previewToolbar,#grading63Panel.gradeCAD .g63-pan25{gap:1px}
+#grading63Panel.gradeCAD .g63-pan25 button{width:27px!important}
+}
+#grading63Panel.gradeCAD .g63-table tr.selected td:first-child{box-shadow:inset 3px 0 #59c7ff!important}
+#grading63Panel.gradeCAD .g63-table input:disabled{opacity:.5}
+#grading63Panel.gradeCAD .cadLocks input{cursor:pointer}
+#grading63Panel.gradeCAD .g63-previewToolbar .g63-pan25 button{font-size:20px!important}
+@media(max-width:710px){
+#grading63Panel.gradeCAD .g63-tableBox{min-height:246px}
+#grading63Panel.gradeCAD .g63-previewToolbar .g63-pan25 button{font-size:14px!important}
+}
+@layer gradeControls {
+#grading63Panel.gradeCAD .g63-actions button.primary{background:#086be5!important;border:1px solid #65aeff!important}
+#grading63Panel.gradeCAD .cadTools button[aria-pressed=true],#grading63Panel.gradeCAD .cadTools button:hover{background:#10529b!important}
+#grading63Panel.gradeCAD .g63-table input[type=number]{background:#02192d!important}
+#grading63Panel.gradeCAD .g63-actions button:hover{filter:brightness(1.25)}
+}
