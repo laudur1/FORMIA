@@ -256,7 +256,10 @@ function digital41Vectorize(rgba,w,h,reference,sensitivity=55,preferred='auto'){
  // Mask the solid reference card with a small safety margin; never trace it.
  for(let y=ry0;y<=ry1;y++)for(let x=rx0;x<=rx1;x++)if(inside(reference,x+.5,y+.5)||reference.some((a,i)=>{const b=reference[(i+1)%4],dx=b.x-a.x,dy=b.y-a.y,t=Math.max(0,Math.min(1,((x-a.x)*dx+(y-a.y)*dy)/(dx*dx+dy*dy||1)));return (x-a.x-dx*t)**2+(y-a.y-dy*t)**2<16}))blocked[y*w+x]=1;
  const radius=Math.max(7,Math.min(19,Math.round(Math.max(w,h)/90))),threshold=29-Number(sensitivity)*.23;
- function morph(a,r,dil){const tmp=new Uint8Array(n),out=new Uint8Array(n),k=2*r+1;for(let y=0;y<h;y++){let sum=0;for(let x=-r;x<w+r;x++){const add=x+r,del=x-r-1;if(add>=0&&add<w)sum+=a[y*w+add];if(del>=0&&del<w)sum-=a[y*w+del];if(x>=0&&x<w)tmp[y*w+x]=dil?+(sum>0):+(sum===k)}}for(let x=0;x<w;x++){let sum=0;for(let y=-r;y<h+r;y++){const add=y+r,del=y-r-1;if(add>=0&&add<h)sum+=tmp[add*w+x];if(del>=0&&del<h)sum-=tmp[del*w+x];if(y>=0&&y<h)out[y*w+x]=dil?+(sum>0):+(sum===k)}}return out}
+ // Every morphology call fully overwrites its private horizontal scratch.
+ // Reuse that buffer across separable passes to avoid full-photo allocations.
+ let morphScratch;
+ function morph(a,r,dil){const tmp=morphScratch||(morphScratch=new Uint8Array(n)),out=new Uint8Array(n),k=2*r+1;for(let y=0;y<h;y++){let sum=0;for(let x=-r;x<w+r;x++){const add=x+r,del=x-r-1;if(add>=0&&add<w)sum+=a[y*w+add];if(del>=0&&del<w)sum-=a[y*w+del];if(x>=0&&x<w)tmp[y*w+x]=dil?+(sum>0):+(sum===k)}}for(let x=0;x<w;x++){let sum=0;for(let y=-r;y<h+r;y++){const add=y+r,del=y-r-1;if(add>=0&&add<h)sum+=tmp[add*w+x];if(del>=0&&del<h)sum-=tmp[del*w+x];if(y>=0&&y<h)out[y*w+x]=dil?+(sum>0):+(sum===k)}}return out}
  const close=(a,r)=>morph(morph(a,r,true),r,false),open=(a,r)=>morph(morph(a,r,false),r,true);
 
  // Directional, two-sided pencil response. A cast shadow/lighting ramp is
@@ -264,16 +267,17 @@ function digital41Vectorize(rgba,w,h,reference,sensitivity=55,preferred='auto'){
  const queue=new Int32Array(n),luma=new Uint8Array(n),ridge=new Uint8Array(n),pencil=new Uint8Array(n);
  for(let i=0;i<n;i++){let j=i*4;luma[i]=Math.round((77*rgba[j]+150*rgba[j+1]+29*rgba[j+2])/256)}
  const faint=Math.max(2.5,6.2-Number(sensitivity)*.058),strong=Math.max(5.5,11-Number(sensitivity)*.065);
- const offsets=[2,4,6],margin=7;
+ const normals=[1,w,w+1,w-1],tangents=[w,1,w-1,w+1],margin=7,faint4=faint*4;
  for(let y=margin;y<h-margin;y++)for(let x=margin;x<w-margin;x++){const i=y*w+x;if(blocked[i])continue;
   // A little smoothing across three adjacent samples rejects JPEG speckles.
   // Two-sided contrast on horizontal, vertical and both diagonal normals.
-  let response=0;
-  for(let d=0;d<4;d++){let normal=d===0?1:d===1?w:d===2?w+1:w-1,tangent=d===0?w:d===1?1:d===2?w-1:w+1;
-   let center=(2*luma[i]+luma[i-tangent]+luma[i+tangent])/4;
-   for(const k of offsets){const a=i-k*normal,b=i+k*normal;if(blocked[a]||blocked[b])continue;const lo=(2*luma[a]+luma[a-tangent]+luma[a+tangent])/4,hi=(2*luma[b]+luma[b-tangent]+luma[b+tangent])/4;response=Math.max(response,Math.min(lo-center,hi-center))}
+  // Values are quarter-intensities: use the equivalent integer sum,
+  // avoiding three divisions and repeated orientation setup per sample.
+  let response4=0;
+  for(let d=0;d<4;d++){const normal=normals[d],tangent=tangents[d],center4=2*luma[i]+luma[i-tangent]+luma[i+tangent];
+   for(let k=2;k<=6;k+=2){const a=i-k*normal,b=i+k*normal;if(blocked[a]||blocked[b])continue;const lo4=2*luma[a]+luma[a-tangent]+luma[a+tangent],hi4=2*luma[b]+luma[b-tangent]+luma[b+tangent];response4=Math.max(response4,Math.min(lo4-center4,hi4-center4))}
   }
-  if(response>=faint){ridge[i]=Math.min(255,Math.round(response*8));pencil[i]=1}
+  if(response4>=faint4){ridge[i]=Math.min(255,response4*2);pencil[i]=1}
  }
  // Hysteresis on connected narrow strokes. Weak graphite is accepted where
  // a coherent stroke contains stronger evidence, not in isolated background noise.
@@ -1269,10 +1273,8 @@ function cleanDrawnPaths(input, tracks){
   }
   return removed.size?paths.filter((_,i)=>!removed.has(i)):paths;
  }
- // Final topology pass for drawings. A nearly reached corner and a
- // shallow curve ending at a T junction are distinct from an ordinary
- // crossing. Work only on evidenced local junctions and keep the rest
- // of the calibrated geometry intact.
+ // Final topology pass for drawings. Only the shallow interior T junction
+ // may be repaired. An actual exterior detail is never collapsed into it.
  function polishJunctions(outline,paths,refPixels){
   if(outline.length<4||outline.length>260||paths.length>110)return {outline,paths};
   const D=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),sub=(a,b)=>({x:a.x-b.x,y:a.y-b.y}),dot=(a,b)=>a.x*b.x+a.y*b.y,cross=(a,b)=>a.x*b.y-a.y*b.x,unit=a=>{const l=Math.hypot(a.x,a.y)||1;return{x:a.x/l,y:a.y/l}},add=(a,u,t)=>({x:a.x+u.x*t,y:a.y+u.y*t});
@@ -1280,62 +1282,10 @@ function cleanDrawnPaths(input, tracks){
   const tol=Math.max(2.4,Math.min(8,refPixels*.022)),reach=Math.max(6,Math.min(20,refPixels*.057)),minGuide=Math.max(46,refPixels*.30);
   const lengths=paths.map(v=>v.p.reduce((s,q,i)=>i?s+D(q,v.p[i-1]):0,0));
   const guides=paths.map((v,i)=>{if(v.closed||v.p.length<2)return null;const a=v.p[0],b=v.p.at(-1),L=D(a,b);if(L<minGuide||v.p.some(q=>distSeg(q,a,b)>Math.max(.5,tol*.11)))return null;return {i,a,b,u:unit(sub(b,a)),L}}).filter(Boolean);
-  const split=(a,u,b,v)=>{const den=cross(u,v);if(Math.abs(den)<.25)return null;const t=cross(sub(b,a),v)/den;return add(a,u,t)};
-  let poly=outline.slice(),result=paths.slice();
-  // For an exterior corner, the straight transverse guide already
-  // reaches one adjacent edge. The following leg and its intersection
-  // provide a stronger anchor than the short protruding scan elbow.
-  const moved=new Set();
-  const safePoly=(p,changed)=>{
-   for(const i of changed){const a=p[i],b=p[(i+1)%p.length];if(D(a,b)<.3)return false;
-    for(let j=0;j<p.length;j++){if(j===i||j===(i+1)%p.length||i===(j+1)%p.length)continue;
-     const c=p[j],d=p[(j+1)%p.length],u=sub(b,a),v=sub(d,c),den=cross(u,v);if(Math.abs(den)<1e-9)continue;let r=sub(c,a),t=cross(r,v)/den,s=cross(r,u)/den;if(t>1e-6&&t<1-1e-6&&s>1e-6&&s<1-1e-6)return false
-    }
-   }return true
-  };
-  for(const g of guides){
-   for(const head of [true,false]){
-    const v=result[g.i],ep=head?v.p[0]:v.p.at(-1),other=head?v.p.at(-1):v.p[0],u=unit(sub(ep,other)),side=q=>cross(sub(q,ep),u);
-    let best=null;
-    for(let k=0;k<poly.length;k++){
-     if(moved.has(k))continue;const c=poly[k],gap=D(ep,c),limit=Math.min(reach,g.L*.06);
-     if(gap<.7||gap>limit)continue;
-     for(const sign of [-1,1]){
-      const ia=(k+sign+poly.length)%poly.length,ib=(k-sign+poly.length)%poly.length,a=poly[ia],b=poly[ib];
-      // Both genuine legs must be longer than their endpoint correction;
-      // a small notch or a separate small construction segment stays as is.
-      if(Math.min(D(a,c),D(b,c))<Math.max(gap*1.9,tol*2.4)||distSeg(ep,a,c)>Math.max(.5,tol*.16))continue;
-      const A=unit(sub(a,c)),B=unit(sub(b,c));
-      if(Math.abs(dot(A,B))>.87||side(a)*side(c)>=0||side(b)*side(c)<=0)continue;
-      if(Math.abs(cross(B,u))<.55||Math.abs(cross(A,u))<.30)continue;
-      const joint=split(ep,u,c,B);if(!joint||D(joint,c)>limit||D(joint,ep)>limit||dot(sub(joint,ep),u)<-tol*.65)continue;
-      if(dot(sub(joint,c),B)>tol*.30)continue;
-      const protectedCorner=result.some((o,j)=>j!==g.i&&o.p.some(q=>D(q,c)<Math.max(.5,tol*.20)));
-      if(protectedCorner)continue;
-      const score=D(joint,c)+D(joint,ep)*.35;
-      if(!best||score<best.score)best={k,ia,ib,c,joint,sign,score};
-     }
-    }
-    if(!best)continue;
-    const {k,ia,ib,c,joint,sign}=best,delta=sub(joint,c),candidate=poly.slice(),changed=new Set([k,(k-1+poly.length)%poly.length]);
-    candidate[k]=joint;
-    // Taper the one small adjustment into the approaching curved leg,
-    // but never cross an existing construction node or genuine corner.
-    const window=Math.min(105,Math.max(reach*3.7,D(c,poly[ia])*1.5));let length=0,prev=c;
-    for(let t=1;t<=4;t++){
-     const j=(k+t*sign+poly.length)%poly.length,q=poly[j],next=poly[(j+sign+poly.length)%poly.length];length+=D(q,prev);
-     if(length>=window||moved.has(j)||dot(unit(sub(prev,q)),unit(sub(q,next)))<.86||result.some((o,i)=>i!==g.i&&o.p.some(z=>D(z,q)<tol*.5)))break;
-     const f=(1-length/window)**2;candidate[j]=add(q,delta,Math.min(.35,f));changed.add(j);changed.add((j-1+poly.length)%poly.length);prev=q;
-    }
-    if(!safePoly(candidate,changed))continue;
-    // Existing nearby trace vertices must not be cut away. The tested
-    // guide endpoint is the only vertex allowed to move with the corner.
-    const insideOrBoundary=q=>{let inside=false;for(let i=0,j=candidate.length-1;i<candidate.length;j=i++){const a=candidate[i],b=candidate[j];if(distSeg(q,a,b)<.12)return true;if((a.y>q.y)!==(b.y>q.y)&&q.x<(b.x-a.x)*(q.y-a.y)/(b.y-a.y)+a.x)inside=!inside}return inside};
-    if(result.some((o,j)=>j!==g.i&&o.p.some(q=>D(q,c)<window+reach&&!insideOrBoundary(q))))continue;
-    poly=candidate;moved.add(k);for(let j of changed)moved.add(j);
-    let p=v.p.slice();p[head?0:p.length-1]=joint;result[g.i]={...v,p};g.a=p[0];g.b=p.at(-1);g.u=unit(sub(g.b,g.a));g.L=D(g.a,g.b);
-   }
-  }
+  // A transverse guide touching the contour is not evidence that a
+  // neighbouring raised or lowered corner is unwanted. Keep the outer
+  // vertices exactly as measured, including short pattern notches.
+  const poly=outline.slice(),result=paths.slice();
   // At an interior three-way junction, repair only a shallow terminal
   // excursion near the guide. A genuine curve that crosses the guide
   // deeply, has no lateral endpoint or has a deliberate sharp corner is
@@ -1384,10 +1334,176 @@ function cleanDrawnPaths(input, tracks){
   }
   return {outline:poly,paths:result};
  }
+ // Fair curves as if they had been drawn with a pattern ruler. Work on
+ // the calibrated trace topology, not on raw pixel stairs. Corners,
+ // small notches, line endpoints and real intersections are constraints,
+ // never disposable control points. Straight paths are left unchanged.
+ function fairDraftedCurves(outline,paths,refPixels){
+  const total=outline.length+paths.reduce((s,v)=>s+v.p.length,0);
+  if(outline.length<4||outline.length>260||paths.length>110||total>1600)return {outline,paths};
+  const D=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),sub=(a,b)=>({x:a.x-b.x,y:a.y-b.y}),dot=(a,b)=>a.x*b.x+a.y*b.y,cross=(a,b)=>a.x*b.y-a.y*b.x,clamp=(x,l,h)=>Math.max(l,Math.min(h,x));
+  const along=(a,b,t)=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t}),distSeg=(q,a,b)=>{const u=sub(b,a),t=clamp(dot(sub(q,a),u)/(dot(u,u)||1),0,1);return D(q,along(a,b,t))};
+  const nearest=(q,p,closed=false)=>{let d=Infinity;for(let i=1;i<p.length;i++)d=Math.min(d,distSeg(q,p[i-1],p[i]));if(closed)d=Math.min(d,distSeg(q,p.at(-1),p[0]));return d};
+  const pointIn=(p,q)=>{let inside=false;for(let i=0,j=p.length-1;i<p.length;j=i++){const a=p[i],b=p[j];if((a.y>q.y)!==(b.y>q.y)&&q.x<(b.x-a.x)*(q.y-a.y)/(b.y-a.y)+a.x)inside=!inside}return inside};
+  const vertices=[{p:outline,closed:true,curved:true},...paths],eps=1e-5,tolerance=Math.max(1.7,Math.min(4.6,refPixels*.016)),small=Math.max(6,Math.min(21,refPixels*.073));
+  // One sweep finds and shares every existing intersection. Later fits
+  // pass through exactly these coordinates; no repeated pixel processing.
+  const nodes=vertices.map((v,j)=>v.p.map((q,i)=>({q,fixed:!v.closed&&(i===0||i===v.p.length-1),corner:!v.closed&&(i===0||i===v.p.length-1)}))),cuts=vertices.map(v=>v.p.map(()=>[])),segs=[];
+  for(let j=0;j<vertices.length;j++){
+   const v=vertices[j],p=v.p,N=p.length;if(N<2)continue;
+   for(let i=0;i<N-(v.closed?0:1);i++){const a=p[i],b=p[(i+1)%N];if(D(a,b)>eps)segs.push({j,i,a,b,x:Math.min(a.x,b.x),X:Math.max(a.x,b.x),y:Math.min(a.y,b.y),Y:Math.max(a.y,b.y)})}
+   if(!v.curved&&j!==0)continue;
+   for(let i=v.closed?0:1;i<N-(v.closed?0:1);i++){
+    const a=p[(i+N-1)%N],b=p[i],c=p[(i+1)%N],u=sub(b,a),z=sub(c,b),A=D(a,b),B=D(b,c);if(Math.min(A,B)<.4)continue;
+    const turn=dot(u,z)/(A*B);
+    if(turn<.815){nodes[j][i].fixed=nodes[j][i].corner=true;
+     // Retain both vertices of a tiny intentional feature, however close
+     // they are to a correctly connected transverse guide.
+     if(A<small)nodes[j][(i+N-1)%N].fixed=nodes[j][(i+N-1)%N].corner=true;
+     if(B<small)nodes[j][(i+1)%N].fixed=nodes[j][(i+1)%N].corner=true;
+    }
+   }
+  }
+  if(segs.length>1700)return {outline,paths};
+  const intersections=[];
+  segs.sort((a,b)=>a.x-b.x);
+  function mark(s,t,q){const N=nodes[s.j].length;
+   if(t<=eps||D(s.a,q)<.04){nodes[s.j][s.i].fixed=true;return}
+   if(t>=1-eps||D(s.b,q)<.04){nodes[s.j][(s.i+1)%N].fixed=true;return}
+   const a=cuts[s.j][s.i];if(!a.some(v=>D(v.q,q)<eps))a.push({t,q,fixed:true,corner:false})
+  }
+  for(let i=0;i<segs.length;i++){const a=segs[i],u=sub(a.b,a.a);
+   for(let j=i+1;j<segs.length&&segs[j].x<=a.X+eps;j++){
+    const b=segs[j];if(a.j===b.j||a.y>b.Y+eps||b.y>a.Y+eps)continue;
+    const v=sub(b.b,b.a),den=cross(u,v);if(Math.abs(den)<1e-8)continue;
+    const r=sub(b.a,a.a),t=cross(r,v)/den,f=cross(r,u)/den;if(t< -eps||t>1+eps||f< -eps||f>1+eps)continue;
+    const q=t<eps?a.a:t>1-eps?a.b:f<eps?b.a:f>1-eps?b.b:along(a.a,a.b,t);
+    mark(a,t,q);mark(b,f,q);intersections.push({a:a.j,b:b.j,q});
+   }
+  }
+  // A guide meeting a pre-existing moderate-angle vertex (e.g. the
+  // fold/hem corner) is also a real construction detail. Do not round it
+  // into the adjacent side just because the acute notch is farther away.
+  for(let j=0;j<nodes.length;j++){
+   const v=vertices[j],p=v.p,N=p.length;if(!v.curved||N<3)continue;
+   for(let i=v.closed?0:1;i<N-(v.closed?0:1);i++){
+    if(!nodes[j][i].fixed||nodes[j][i].corner)continue;
+    const a=p[(i+N-1)%N],b=p[i],c=p[(i+1)%N],u=sub(b,a),z=sub(c,b),A=D(a,b),B=D(b,c);
+    if(Math.min(A,B)>small*1.15&&dot(u,z)/(A*B)<.965)nodes[j][i].corner=true
+   }
+  }
+  const entries=nodes.map((arr,j)=>{
+   const v=vertices[j],p=[];
+   for(let i=0;i<arr.length;i++){p.push(arr[i]);for(const q of cuts[j][i].sort((a,b)=>a.t-b.t))if(D(p.at(-1).q,q.q)>eps&&D(q.q,arr[(i+1)%arr.length].q)>eps)p.push(q)}
+   // A nearby junction and a real corner delimit a protected small
+   // feature. Its original line/edge remains exactly in place.
+   for(let k=0;k<p.length-(v.closed?0:1);k++){const a=p[k],b=p[(k+1)%p.length];if(a.fixed&&b.fixed&&(a.corner||b.corner)&&D(a.q,b.q)<small){a.corner=b.corner=true}}
+   return p
+  });
+  function basis(t,n){let p=[1];if(n>0)p.push(t);for(let k=2;k<=n;k++)p.push(2*t*p[k-1]-p[k-2]);return p}
+  // Small regularized least-squares system with exact interpolation
+  // constraints; pivoting avoids instability on nearly coincident nodes.
+  function solve(M,B){const n=M.length,A=M.map((r,i)=>r.concat(B[i]));
+   for(let k=0;k<n;k++){let q=k;for(let i=k+1;i<n;i++)if(Math.abs(A[i][k])>Math.abs(A[q][k]))q=i;
+    if(Math.abs(A[q][k])<1e-10)return null;[A[q],A[k]]=[A[k],A[q]];const d=A[k][k];for(let j=k;j<n+2;j++)A[k][j]/=d;
+    for(let i=0;i<n;i++){if(i===k)continue;const f=A[i][k];if(Math.abs(f)<1e-14)continue;for(let j=k;j<n+2;j++)A[i][j]-=f*A[k][j]}
+   }return A.map(r=>[r[n],r[n+1]])
+  }
+  function fitRun(run,closedBoundary=false){
+   const orig=run.map(n=>n.q),n=orig.length;if(n<3)return orig;
+   const at=[0];for(let j=1;j<n;j++)at.push(at[j-1]+D(orig[j-1],orig[j]));const L=at.at(-1);
+   if(L<Math.max(17,small*1.5)||D(orig[0],orig.at(-1))<L*.19)return orig;
+   let deviation=0;for(const p of orig)deviation=Math.max(deviation,distSeg(p,orig[0],orig.at(-1)));
+   if(deviation<Math.max(.45,tolerance*.20))return orig;
+   const anchor=run.map((v,i)=>v.fixed||i===0||i===n-1?i:-1).filter(i=>i>=0),origin=orig[0];
+   if(anchor.length>7||n===anchor.length)return orig;
+   const ts=at.map(x=>2*x/L-1),weights=at.map((t,i)=>Math.max(.12,((at[Math.min(n-1,i+1)]-at[Math.max(0,i-1)])/2)/L*n));
+   let fit=null;
+   for(let d=Math.max(2,anchor.length-1);d<=Math.min(7,n-1);d++){
+    const size=d+1,m=size+anchor.length,M=Array.from({length:m},()=>Array(m).fill(0)),B=Array.from({length:m},()=>[0,0]);
+    const bs=ts.map(t=>basis(t,d));
+    for(let j=0;j<n;j++){const u=bs[j],w=weights[j],p=sub(orig[j],origin);for(let k=0;k<size;k++){B[k][0]+=w*u[k]*p.x;B[k][1]+=w*u[k]*p.y;for(let l=0;l<size;l++)M[k][l]+=w*u[k]*u[l]}}
+    // Prefer the lowest-degree fair curve and damp small high-frequency
+    // oscillations. The hard anchors remain exact.
+    for(let k=2;k<size;k++)M[k][k]+=n*.00007*k*k*k*k;
+    anchor.forEach((j,l)=>{const p=sub(orig[j],origin),u=bs[j],k=size+l;B[k]=[p.x,p.y];for(let i=0;i<size;i++)M[i][k]=M[k][i]=u[i]});
+    const c=solve(M,B);if(!c)continue;
+    const evalAt=t=>{const b=basis(t,d);let x=origin.x,y=origin.y;for(let i=0;i<size;i++){x+=b[i]*c[i][0];y+=b[i]*c[i][1]}return{x,y}};
+    let max=0,rms=0;for(let j=0;j<n;j++){const e=D(evalAt(ts[j]),orig[j]);max=Math.max(max,e);rms+=e*e}
+    if(max>tolerance*1.10||Math.sqrt(rms/n)>tolerance*.70)continue;
+    const sample=[];
+    // Adaptive sampled outline stays an ordinary editable CAD polygon;
+    // an internal curve keeps a modest number of evenly spaced controls.
+    for(let k=1;k<anchor.length;k++){
+     const ia=anchor[k-1],ib=anchor[k],a=ts[ia],b=ts[ib],span=at[ib]-at[ia];
+     const count=Math.max(1,Math.min(48,Math.ceil(span/Math.max(14,Math.min(closedBoundary?22:39,refPixels*(closedBoundary?.075:.135))))));
+     if(k===1)sample.push(orig[ia]);
+     for(let j=1;j<count;j++)sample.push(evalAt(a+(b-a)*j/count));
+     sample.push(orig[ib]);
+    }
+    if(sample.length>150||sample.length<3||sample.some((q,j)=>j&&D(q,sample[j-1])<.05))continue;
+    // Fit cannot overshoot a visibly different stroke or erase a bend.
+    // Sampling both directions bounds the change to the original trace.
+    if(sample.some(q=>nearest(q,orig)>tolerance*1.60)||orig.some(q=>nearest(q,sample)>tolerance*1.30))continue;
+    let back=false;
+    for(let j=1;j<sample.length-1;j++){const u=sub(sample[j],sample[j-1]),v=sub(sample[j+1],sample[j]);if(dot(u,v)<-.15*D(sample[j],sample[j-1])*D(sample[j+1],sample[j])){back=true;break}}
+    if(back)continue;fit=sample;break
+   }
+   return fit||orig;
+  }
+  const oldPaths=entries.map(a=>a.map(n=>n.q));
+  let result=oldPaths.map(p=>p.slice());
+  function sameTopology(a,b,j){
+   // Any new crossing must be an original exact junction, not a result
+   // of moving a smooth span onto another curve.
+   for(let i=0;i<result.length;i++){if(i===j||result[i].length<2)continue;const o=result[i],closed=vertices[i].closed;
+    for(let k=0;k<b.length-(vertices[j].closed?0:1);k++){const p=b[k],q=b[(k+1)%b.length],u=sub(q,p);
+     for(let h=0;h<o.length-(closed?0:1);h++){const c=o[h],d=o[(h+1)%o.length];
+      if(Math.max(p.x,q.x)<Math.min(c.x,d.x)-eps||Math.min(p.x,q.x)>Math.max(c.x,d.x)+eps||Math.max(p.y,q.y)<Math.min(c.y,d.y)-eps||Math.min(p.y,q.y)>Math.max(c.y,d.y)+eps)continue;
+      const v=sub(d,c),den=cross(u,v);if(Math.abs(den)<1e-8)continue;const s=sub(c,p),t=cross(s,v)/den,f=cross(s,u)/den;
+      if(t< -eps||t>1+eps||f< -eps||f>1+eps)continue;
+      const z=along(p,q,t);if(!intersections.some(x=>((x.a===j&&x.b===i)||(x.a===i&&x.b===j))&&D(z,x.q)<.15))return false
+     }
+    }
+   }return true
+  }
+  function validOutline(p){if(p.length<3||p.length>1000)return false;
+   const area=q=>Math.abs(q.reduce((s,b,i)=>{const a=q[(i+q.length-1)%q.length];return s+cross(a,b)},0))/2;
+   if(Math.abs(area(p)-area(oldPaths[0]))>Math.max(2,area(oldPaths[0])*.0035))return false;
+   for(let j=1;j<result.length;j++)for(const q of result[j])if(!pointIn(p,q)&&nearest(q,p,true)>.12&&(pointIn(oldPaths[0],q)||nearest(q,oldPaths[0],true)<.12))return false;
+   // Simple polygon test. Most pairs are skipped by their bounding box.
+   for(let i=0;i<p.length;i++){const a=p[i],b=p[(i+1)%p.length],u=sub(b,a);if(D(a,b)<.02)return false;for(let j=i+2;j<p.length;j++){
+    if(i===0&&j===p.length-1)continue;const c=p[j],d=p[(j+1)%p.length];if(Math.max(a.x,b.x)<Math.min(c.x,d.x)||Math.min(a.x,b.x)>Math.max(c.x,d.x)||Math.max(a.y,b.y)<Math.min(c.y,d.y)||Math.min(a.y,b.y)>Math.max(c.y,d.y))continue;const v=sub(d,c),den=cross(u,v);if(Math.abs(den)<1e-8)continue;const r=sub(c,a),t=cross(r,v)/den,f=cross(r,u)/den;if(t>eps&&t<1-eps&&f>eps&&f<1-eps)return false
+   }}return true
+  }
+  // Most original corners and endpoints are retained; fit each smooth
+  // run independently, while fixed intersection vertices inside it are
+  // interpolated continuously. Work only on traced curves.
+  for(let j=0;j<entries.length;j++){
+   const v=vertices[j],e=entries[j];if(!v.curved||e.length<3||e.length>260)continue;
+   let a=e;
+   if(v.closed){const i=e.findIndex(q=>q.corner);if(i<0)continue;a=e.slice(i).concat(e.slice(0,i),e[i])}
+   for(let start=0;start<a.length-1;){
+    let end=start+1;while(end<a.length-1&&!a[end].corner)end++;
+    const run=a.slice(start,end+1),replacement=fitRun(run,j===0),original=run.map(q=>q.q);
+    if(replacement.length!==original.length||replacement.some((q,i)=>D(q,original[i])>eps)){
+     // Replace this exact run in the current path; earlier accepted runs
+     // never move their bounding corner coordinates.
+     const old=result[j],first=old.findIndex(q=>D(q,original[0])<eps),last=old.findIndex(q=>D(q,original.at(-1))<eps);
+     if(first>=0&&last>=0&&first!==last){
+      let candidate;if(first<last)candidate=old.slice(0,first).concat(replacement,old.slice(last+1));else if(v.closed)candidate=replacement.concat(old.slice(last+1,first));
+      if(candidate&&candidate.length<=450&&sameTopology(old,candidate,j)&&(j!==0?candidate.every(q=>pointIn(result[0],q)||nearest(q,result[0],true)<.13):validOutline(candidate)))result[j]=candidate
+     }
+    }
+    start=end;
+   }
+  }
+  return {outline:result[0],paths:paths.map((v,i)=>v.curved&&v.p.length>2?{...v,p:result[i+1]}:v)};
+ }
  const rawVectors=vectors;
  if(kind==='drawn'&&vectors.length<=110&&totalPoints<=2800){vectors=cleanDrawnPaths(vectors,tracks)}else if(kind==='drawn')limited=true;
  vectors=stripGrainlines(vectors,rawVectors);
- if(kind==='drawn'){const polished=polishJunctions(outline,vectors,refPixels);outline=polished.outline;vectors=polished.paths;}
+ if(kind==='drawn'){const polished=polishJunctions(outline,vectors,refPixels);outline=polished.outline;vectors=polished.paths;const fair=fairDraftedCurves(outline,vectors,refPixels);outline=fair.outline;vectors=fair.paths;}
  return {reason:'ok',kind,outline,paths:vectors,enhanced,limited,inkCount,strokeInset,excludedLabels,annotationRegions};
 }
 `;

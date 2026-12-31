@@ -12,8 +12,8 @@ for(const theta of [0,.72,Math.PI/2,2.1]){
  const untransform=q=>point((q.x-500)*Math.cos(theta)+(q.y-500)*Math.sin(theta),-(q.x-500)*Math.sin(theta)+(q.y-500)*Math.cos(theta));
  const o=poly.map(transform),v=paths.map(q=>({...q,p:q.p.map(transform)})),z=polish(o,v,240);
  const outer=z.outline[4],endpoint=z.paths[0].p.at(-1),J=z.paths[1].p[0],curve=z.paths[2].p.map(untransform);
- assert(D(outer,endpoint)<1e-8,'exterior curve/lower leg and guide share corner');
- assert(Math.abs(untransform(outer).y-200)<1e-7);
+ assert(D(outer,o[4])<1e-8,'real exterior protrusion must not move');
+ assert(D(endpoint,v[0].p.at(-1))<1e-8,'guide intersection remains in place');
  assert(D(z.paths[2].p.at(-1),J)<1e-7,'internal three traces share node');
  assert(curve.length>branch.length,'smooth local tail sampled');
  const tail=curve.slice(3);
@@ -29,7 +29,7 @@ const trueCross={...paths[2],p:P([[160,70],[220,135],[270,175],[295,190],[315,21
 assert.deepEqual(polish(poly,[paths[0],paths[1],trueCross],240).paths[2],trueCross,'deep intentional crossing preserved');
 const offsetGuide={...paths[0],p:P([[100,165],[410,165]])};
 assert.deepEqual(polish(poly,[offsetGuide,paths[1],paths[2]],240).outline,poly,'no snapping distant contour corner');
-console.log('PASS local exterior corner, shared internal junction, monotone clean approach, rotation invariance, no edit of genuine crossing or notch');
+console.log('PASS preserved exterior corner, shared internal junction, monotone clean approach, rotation invariance, no edit of genuine crossing or notch');
 
 // Check the exact native CAD spline implementation, rather than only
 // testing the reconstructed polyline which the preview uses.
