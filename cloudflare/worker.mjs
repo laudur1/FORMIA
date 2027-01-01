@@ -79,7 +79,7 @@ export default {
     if(url.searchParams.has('registro')||url.searchParams.get('open')==='admin')return;
     element.prepend("<script async src=\"https://www.googletagmanager.com/gtm.js?id=GTM-54LNVKHS\"></script>\n<script>\n  window.dataLayer = window.dataLayer || [];\n  function gtag(){dataLayer.push(arguments);}\n  gtag('js', new Date());\n</script>",{html:true});
   }}).on('script#formia-i18n',{element(element){
-    element.replace('<script src="/i18n-extra.js?v=35"></script><script id="formia-i18n" src="/i18n-runtime.js?v=35"></script>',{html:true});
+    element.replace('<script src="/i18n-extra.js?v=35"></script><script src="/i18n-review57.js?v=57"></script><script id="formia-i18n" src="/i18n-runtime.js?v=57"></script>',{html:true});
   }}).transform(new Response(shellHtml,{status:200,headers}));
  },
  async scheduled(event,env,ctx){ctx.waitUntil(stateStub(env).fetch('https://internal.invalid/__scheduled').then(async r=>{if(!r.ok)throw Error('Recordatorios pendientes: '+r.status);}).catch(e=>console.error(e.message)));}

@@ -22,6 +22,12 @@ Object.keys(D).forEach(function(k){
   }else{exact.set(k,D[k]);alias(k);if(k.length>=5)frags.push(k)}
 });
 tmpls.sort(function(a,b){return b.k.trim().replace(/\{\d\}/g,'').length-a.k.trim().replace(/\{\d\}/g,'').length});
+// Only examine templates whose literal prefix can match the requested text.
+// Merge with leading-placeholder templates in the original priority order.
+var templatePrefixes57=new Map(),templateAny57=[],templateCandidatesCache57=new Map();
+tmpls.forEach(function(T,i){T.rank57=i;var prefix=T.k.split(/\{\d+\}/,1)[0];if(prefix.length<3){templateAny57.push(T);return}var k=prefix.slice(0,3),a=templatePrefixes57.get(k);if(!a){a=[];templatePrefixes57.set(k,a)}a.push(T)});
+function templateCandidates57(t){var k=t.slice(0,3),a=templatePrefixes57.get(k);if(!a)return templateAny57;var cached=templateCandidatesCache57.get(k);if(cached)return cached;var out=[],i=0,j=0;while(i<a.length&&j<templateAny57.length){out.push(a[i].rank57<templateAny57[j].rank57?a[i++]:templateAny57[j++])}out=out.concat(a.slice(i),templateAny57.slice(j));templateCandidatesCache57.set(k,out);return out}
+
 frags.sort(function(a,b){return b.length-a.length});
 var fragRe=frags.length?new RegExp('(?<![\\p{L}\\p{N}])(?:'+frags.map(function(k){return k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}).join('|')+')(?![\\p{L}\\p{N}])','gu'):null;
 var rev=new Map(),revAmbiguous=new Set(),english=new Set();Object.keys(D).forEach(function(k){var e=D[k][0];if(e&&e!==k&&!/\{\d\}/.test(k)&&!exact.has(e)&&!rev.has(e)){rev.set(e,k);english.add(e)}});Object.keys(D).forEach(function(k){if(/\{\d\}/.test(k))return;D[k].slice(1).forEach(function(e){if(!e||e===k||exact.has(e)||english.has(e)||revAmbiguous.has(e))return;var prev=rev.get(e);if(prev&&prev!==k){rev.delete(e);revAmbiguous.add(e)}else rev.set(e,k)})});
@@ -32,7 +38,7 @@ function core(t){
   // Prefer a complete source/translated phrase before attempting fragments.
   if(rev.has(t))return pick(rev.get(t));
   var k=normalized.get(norm(t));if(k)return pick(k);
-  for(var i=0;i<tmpls.length;i++){var T=tmpls[i];if(t.indexOf(T.lit)<0)continue;var m=T.re.exec(t);if(m){var out=pick(T.k);if(out==null)continue;return out.replace(/\{(\d)\}/g,function(_,n){var x=m[+n+1];return x==null?'':tr(x)})}}
+  var candidates57=templateCandidates57(t);for(var i=0;i<candidates57.length;i++){var T=candidates57[i];if(t.indexOf(T.lit)<0)continue;var m=T.re.exec(t);if(m){var out=pick(T.k);if(out==null)continue;return out.replace(/\{(\d)\}/g,function(_,n){var x=m[+n+1];return x==null?'':tr(x)})}}
   if(fragRe&&t.length>=5){var changed=false,r=t.replace(fragRe,function(s){var o=pick(s);if(o==null)return s;changed=true;return o});if(changed)return r}
   return null;
 }
@@ -119,11 +125,11 @@ window.formiaSetLang=function(l,opts){
   lang=l;try{localStorage.setItem(KEY,l)}catch(e){}
   setDir();busy=true;try{walk(document.documentElement);titleFix()}finally{busy=false}
   var fr=document.querySelectorAll('iframe');for(var i=0;i<fr.length;i++){try{fr[i].contentWindow.postMessage({formiaLang:l},'*')}catch(e){}}
-  var sel=document.querySelectorAll('select[data-formia-lang]');for(var j=0;j<sel.length;j++)sel[j].value=l;
+  var sel=document.querySelectorAll('select[data-formia-lang]');for(var j=0;j<sel.length;j++){sel[j].value=l;sel[j].title=tr('Idioma');sel[j].setAttribute('aria-label',tr('Idioma'));}
   if(!(opts&&opts.silent)){try{window.dispatchEvent(new CustomEvent('formia-lang',{detail:l}))}catch(e){}try{if(window.parent&&window.parent!==window)window.parent.postMessage({formiaLang:l},'*')}catch(e){}}
 };
 window.addEventListener('message',function(e){if(e.data&&e.data.formiaLang&&e.data.formiaLang!==lang){window.formiaSetLang(e.data.formiaLang,{silent:true});try{window.dispatchEvent(new CustomEvent('formia-lang-remote',{detail:e.data.formiaLang}))}catch(x){}}});
-window.formiaLangSelect=function(){var s=document.createElement('select');s.setAttribute('data-formia-lang','');s.setAttribute('data-no-tr','');s.setAttribute('aria-label','Language');s.title='Language / Idioma';
+window.formiaLangSelect=function(){var s=document.createElement('select');s.setAttribute('data-formia-lang','');s.setAttribute('data-no-tr','');s.setAttribute('aria-label',tr('Idioma'));s.title=tr('Idioma');
   LANGS.forEach(function(l){var o=document.createElement('option');o.value=l[0];o.textContent=l[1];s.append(o)});s.value=lang;s.onchange=function(){window.formiaSetLang(s.value)};return s};
 function setDir(){document.documentElement.lang=lang;document.documentElement.dir=(lang==='ar'&&!window.FORMIA_NO_RTL)?'rtl':'ltr';if(window.FORMIA_NO_RTL&&lang==='ar')document.documentElement.classList.add('formia-ar');else document.documentElement.classList.remove('formia-ar')}
 setDir();
