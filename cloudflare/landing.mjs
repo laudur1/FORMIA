@@ -26,7 +26,7 @@ export default "<!doctype html><html lang=\"es\"><head><meta charset=utf-8><link
 "@media(max-width:610px){header{flex-wrap:wrap;padding-block:14px;gap:12px}nav{flex:1;justify-content:flex-end;gap:10px}#siteLanguage{font-size:13px}.logo{font-size:17px}.controls{flex-wrap:wrap}.controls span{flex:1;text-align:center}.hero{padding-block:34px}}\n"+
 "@media(max-width:490px){header nav{display:contents}header .outline{order:3}#siteLanguage{order:2}header{justify-content:space-between}.hero h1{font-size:clamp(38px,10vw,47px)}}\n"+
 "</style>\n"+
-"</head><body class=a>\n"+
+"<style>.gallery{padding-top:82px}#tour{padding-bottom:110px}@media(max-width:900px){.movie{margin-top:76px}.hero{padding-bottom:90px}}</style></head><body class=a>\n"+
 "<header><a class=logo href=\"#\">FORM <i>LVDV</i></a><nav><a href=\"#preguntas\">Consultas</a><a href=\"#tour\">Herramientas</a><a href=\"#plan\">Prueba y precio</a><select id=\"siteLanguage\" aria-label=\"Idioma\"><option lang=\"es\" value=\"es\">Español</option><option lang=\"en\" value=\"en\">English</option><option lang=\"fr\" value=\"fr\">Français</option><option lang=\"pt\" value=\"pt\">Português</option><option lang=\"de\" value=\"de\">Deutsch</option><option lang=\"it\" value=\"it\">Italiano</option></select><a class=outline href=\"/?acceso=1\">Iniciar sesión</a></nav></header>\n"+
 "<section class=hero><div><small>Patronaje digital · CAD 2D</small>\n"+
 "<h1 class=onlyA>Del trazo<br>al <em>corte.</em></h1><p class=onlyA>Traza tus moldes, escala cada pieza y prepara el corte de tu colección desde el navegador.</p>\n"+
@@ -1093,5 +1093,5 @@ export default "<!doctype html><html lang=\"es\"><head><meta charset=utf-8><link
 " catch{notify('No se confirmó el envío. Conservamos tu pregunta aquí para que puedas reintentar.')}\n"+
 " finally{send.disabled=false}\n"+
 "};\n"+
-"</script></body></html>\n"+
+"</script><script async fetchpriority=low src=/portada/gatitos-v1.js></script></body></html>\n"+
 "";
