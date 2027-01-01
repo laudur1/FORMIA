@@ -1,3 +1,4 @@
+import {patchLinkedEdits65} from './linked-edits65.mjs';
 import {patchLinkedOverlap64} from './linked-overlap64.mjs';
 import { patchLinkedPlan63 } from './linked-plan63.mjs';
 import { patchGradingSigns62 } from './grading-signs62.mjs';
@@ -20,4 +21,4 @@ import p7 from './editor/part-7.mjs';
 import p8 from './editor/part-8.mjs';
 import p9 from './editor/part-9.mjs';
 import p10 from './editor/part-10.mjs';
-export default patchLinkedOverlap64(patchLinkedPlan63(patchGradingSigns62(patchGradingLinked61(patchExactCalibration59(patchDigitizationPrecision58(patchLocalizationReview57(patchGradingLocalization56(localizeEditor(patchDigitization38(patchGuide36([p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10].join(''))))))))))));
+export default patchLinkedEdits65(patchLinkedOverlap64(patchLinkedPlan63(patchGradingSigns62(patchGradingLinked61(patchExactCalibration59(patchDigitizationPrecision58(patchLocalizationReview57(patchGradingLocalization56(localizeEditor(patchDigitization38(patchGuide36([p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10].join('')))))))))))));
