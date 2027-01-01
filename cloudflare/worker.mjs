@@ -48,6 +48,51 @@ async function deliverMail(env,to,subject,text){
  }
 }
 
+// One Google Ads installation per top-level document. No conversion on navigation.
+const adsHead = `<script id="form-ads-base">
+(function(){
+  if(location.hostname!=='form.lvdv.workers.dev'||window.formAdsReady)return;
+  const params=new URLSearchParams(location.search);
+  if(params.get('open')==='admin')return;
+  const layer=window.dataLayer=window.dataLayer||[];
+  window.gtag=function(){layer.push(arguments)};
+  const tag=window.gtag;
+  tag('consent','default',{ad_storage:'denied',analytics_storage:'denied',ad_user_data:'denied',ad_personalization:'denied'});
+  tag('set','ads_data_redaction',true);
+  tag('set',{page_location:location.origin+location.pathname,page_referrer:'',allow_enhanced_conversions:false,allow_ad_personalization_signals:false});
+  tag('js',new Date());
+  tag('config','AW-18554808819',{send_page_view:false});
+  function load(src,id,retry){
+    if(document.getElementById(id))return;
+    const s=document.createElement('script');
+    s.id=id;s.async=true;s.referrerPolicy='no-referrer';s.src=src;
+    if(retry)s.onerror=function(){setTimeout(function(){
+      if(document.getElementById(id)===s){s.remove();load(src,id,false)}
+    },2000)};
+    document.head.appendChild(s);
+  }
+  function start(){
+    const url=new URL(location.href);
+    if(url.searchParams.get('open')==='admin'||/token|payerid|password|email|verify_code/i.test(url.search+url.hash))return false;
+    load('https://www.googletagmanager.com/gtag/js?id=AW-18554808819','formSignupTag',true);
+    if(!params.has('registro')&&!params.has('payment')){
+      load('https://www.googletagmanager.com/gtm.js?id=GTM-54LNVKHS','formGtmContainer',false);
+    }
+    return true;
+  }
+  // Only the existing successful, explicitly opted-in actions call this function.
+  window.formAdsReady=function(details){
+    if(!start())return;
+    tag('consent','update',{ad_storage:'granted',ad_user_data:'granted'});
+    let ended=false;
+    function reset(){if(!ended){ended=true;tag('consent','update',{ad_storage:'denied',ad_user_data:'denied'})}}
+    setTimeout(reset,5000);
+    tag('event','conversion',{...details,event_callback:reset,event_timeout:3000});
+  };
+  if(!start())window.addEventListener('load',start,{once:true});
+})();
+</script>`;
+
 export default {
  async fetch(req,env){
   const url=new URL(req.url);
@@ -76,8 +121,7 @@ export default {
   else{shellHtml=patchTrialShell(patchLanguagePreference36(await response.text()));if(assetTag)shellPreferenceCache36={etag:assetTag,html:shellHtml};}
   }
   return new HTMLRewriter().on('head',{element(element){
-    if(url.searchParams.has('registro')||url.searchParams.get('open')==='admin')return;
-    element.prepend("<script async src=\"https://www.googletagmanager.com/gtm.js?id=GTM-54LNVKHS\"></script>\n<script>\n  window.dataLayer = window.dataLayer || [];\n  function gtag(){dataLayer.push(arguments);}\n  gtag('js', new Date());\n</script>",{html:true});
+    element.prepend(adsHead,{html:true});
   }}).on('script#formia-i18n',{element(element){
     element.replace('<script src="/i18n-extra.js?v=35"></script><script src="/i18n-review57.js?v=57"></script><script id="formia-i18n" src="/i18n-runtime.js?v=57"></script>',{html:true});
   }}).transform(new Response(shellHtml,{status:200,headers}));

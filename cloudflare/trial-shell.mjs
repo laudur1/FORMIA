@@ -47,17 +47,7 @@ export function patchTrialShell(html){
        const id='AW-18554808819';
        const clean=new URL(page.pathname,page.origin);
        for(const k of ['gclid','gbraid','wbraid','gclsrc'])if(page.searchParams.has(k))clean.searchParams.set(k,page.searchParams.get(k));
-       const queue=window.formSignupLayer=window.formSignupLayer||[];
-       function tag(){queue.push(arguments)}
-       if(!document.getElementById('formSignupTag')){
-         tag('js',new Date());
-         tag('config',id,{send_page_view:false,allow_enhanced_conversions:false,allow_ad_personalization_signals:false,page_location:clean.href,page_referrer:''});
-         const script=document.createElement('script');
-         script.id='formSignupTag';script.async=true;script.referrerPolicy='origin';
-         script.src='https://www.googletagmanager.com/gtag/js?id='+id+'&l=formSignupLayer';
-         document.head.appendChild(script);
-       }
-       tag('event','conversion',{send_to:id+'/xDqtCKTZhtgdEPPTz49F',value:0,currency:'COP',page_location:clean.href,page_referrer:''});
+       window.formAdsReady?.({send_to:id+'/xDqtCKTZhtgdEPPTz49F',value:0,currency:'COP',page_location:clean.href,page_referrer:''});
      }
    }catch{/* Measurement must never block account creation. */}
  `);
@@ -82,28 +72,7 @@ export function patchTrialShell(html){
      const consent=JSON.parse(sessionStorage.getItem('formAdsPayment')||'null');
      if(consent?.token===orderId && consent.tx && consent.expires>Date.now() && result.valid_until && !me.owner && location.hostname==='form.lvdv.workers.dev' && new URL(location.href).searchParams.get('open')!=='admin'){
        sessionStorage.removeItem('formAdsPayment');
-       const id='AW-18554808819',queue=window.formSignupLayer=window.formSignupLayer||[];
-       function tag(){queue.push(arguments)}
-       const safePage={page_location:location.origin+'/',page_referrer:''};
-       if(!document.getElementById('formSignupTag')){
-         tag('js',new Date());
-         tag('config',id,{send_page_view:false,allow_enhanced_conversions:false,allow_ad_personalization_signals:false,...safePage});
-         const script=document.createElement('script');
-         script.id='formSignupTag';script.async=true;script.referrerPolicy='origin';
-         script.src='https://www.googletagmanager.com/gtag/js?id='+id+'&l=formSignupLayer';
-         // Retry only the failed library request. Keep the original event in the queue.
-         script.onerror=()=>{
-           script.onerror=null;
-           setTimeout(()=>{
-             if(document.getElementById('formSignupTag')!==script || Date.now()>=consent.expires)return;
-             const retry=document.createElement('script');
-             retry.id=script.id;retry.async=true;retry.referrerPolicy='origin';retry.src=script.src;
-             script.replaceWith(retry);
-           },2000);
-         };
-         document.head.appendChild(script);
-       }
-       tag('event','conversion',{send_to:id+'/6e-eCKTruNYdEPPTz49F',transaction_id:consent.tx,value:150,currency:'USD',...safePage});
+       window.formAdsReady?.({send_to:'AW-18554808819/6e-eCKTruNYdEPPTz49F',transaction_id:consent.tx,value:150,currency:'USD',page_location:location.origin+'/',page_referrer:''});
      }
    }catch{/* Never interrupt access after payment. */}`);
  return html;
