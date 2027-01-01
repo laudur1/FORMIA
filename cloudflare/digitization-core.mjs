@@ -240,6 +240,126 @@ function digital40FindReference(rgba,w,h,roi=false){
  }
  return out.sort((a,b)=>b.score-a.score).slice(0,8);
 }
+// Fit four *material* edges at the native image resolution. The detected or
+// manually marked corners only seed a bounded search; the full edge evidence
+// determines the corners. No raster segmentation or silhouette is changed.
+function digital53RefineReference(rgba,w,h,ref){
+ if(ref.length!==4||w<16||h<16||w*h>4200000||rgba.length!==w*h*4)return null;
+ const D=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),med=a=>{const q=a.slice().sort((a,b)=>a-b);return q.length%2?q[q.length>>1]:(q[q.length/2-1]+q[q.length/2])/2;};
+ const sides=ref.map((p,i)=>D(p,ref[(i+1)%4])),S=Math.min(...sides);
+ if(S<24)return null;
+ const band=Math.max(4,Math.min(32,S*.055)),step=Math.max(.7,band/25),sample=(x,y)=>{
+  x-=.5;y-=.5;
+  if(x<0||y<0||x>=w-1||y>=h-1)return null;
+  const X=Math.floor(x),Y=Math.floor(y),u=x-X,v=y-Y,i=(Y*w+X)*4,j=i+w*4;
+  const c=[0,1,2].map(k=>(rgba[i+k]*(1-u)+rgba[i+4+k]*u)*(1-v)+(rgba[j+k]*(1-u)+rgba[j+4+k]*u)*v),l=(c[0]+c[1]+c[2])/3;
+  return [l,180*(c[0]-c[2])/Math.max(50,l),180*(c[1]-c[2])/Math.max(50,l)];
+ };
+ const lines=[];
+ for(let e=0;e<4;e++){
+  const a=ref[e],b=ref[(e+1)%4],L=sides[e],ux=(b.x-a.x)/L,uy=(b.y-a.y)/L,nx=-uy,ny=ux,rows=[];
+  // Inward normal for clockwise image coordinates. Average independent
+  // stations, avoiding rounded/damaged corners and limiting work per edge.
+  for(let i=0;i<45;i++){
+   const t=.12+.76*i/44,x=a.x+(b.x-a.x)*t,y=a.y+(b.y-a.y)*t;
+   const at=d=>{const r=[0,0,0];let n=0;for(const z of [-6,-3,0,3,6]){const a=sample(x+nx*d+ux*z,y+ny*d+uy*z);if(a){n++;for(let k=0;k<3;k++)r[k]+=a[k]}}return n>=3?r.map(q=>q/n):null},outer=at(-band-3),inner=at(band+3);
+   if(!outer||!inner)continue;
+   const diff=inner.map((v,k)=>v-outer[k]);const chroma=Math.hypot(diff[1],diff[2]);
+   // Chroma discriminates a physical paper edge from the cast shadow.
+   const wt=chroma>5?[.45,1.4,1.2]:[1,.8,.8],axis=diff.map((v,k)=>v*wt[k]),mag=Math.hypot(...axis);
+   if(mag<4)continue;
+   const prof=[];
+   for(let d=-band;d<=band+1e-9;d+=step){
+    const p=at(d-3.5),q=at(d+3.5),pn=at(d-1.2),qn=at(d+1.2);
+    if(!p||!q||!pn||!qn)continue;
+    const v=q.map((z,k)=>((z-p[k])*.55+(qn[k]-pn[k])*.45)*wt[k]),score=v.reduce((s,z,k)=>s+z*axis[k],0)/mag;
+    prof.push({d,score});
+   }
+   const peaks=[];for(let k=1;k<prof.length-1;k++){
+    const p=prof[k],m=prof[k-1].score,z=prof[k+1].score;
+    if(p.score<2||p.score<m||p.score<z)continue;
+    const den=m-2*p.score+z,d=p.d+(den<-.01?Math.max(-.5,Math.min(.5,.5*(m-z)/den))*step:0);
+    peaks.push({d,score:p.score});
+   }
+   if(!peaks.length)continue;
+   const best=Math.max(...peaks.map(p=>p.score));
+   const candidates=peaks.filter(p=>p.score>=Math.max(2,best*.28)).sort((p,q)=>q.score-p.score).slice(0,10);
+   if(candidates.length)rows.push({t,candidates,best});
+  }
+  if(rows.length<29)return null;
+  // Robust slope + intercept in the edge's local coordinates. A few shadow
+  // edges or pencil marks cannot move the full line.
+  // Seek a coherent transition across the full edge, not the largest
+  // local gradient at every station. This rejects compression stripes.
+  let bestFit=null;
+  const candidate=(q,c,m)=>{const pred=c+m*q.t;let hit=null,score=0;for(const p of q.candidates){const d=Math.abs(p.d-pred);if(d>3.5)continue;const v=(.55+.45*p.score/q.best)*(1-d/4.2);if(v>score){score=v;hit=p}}return {hit,score}};
+  for(let m=-band*.9;m<=band*.9;m+=Math.max(1,band/20))for(let c=-band;c<=band;c+=Math.max(.8,band/35)){
+   if(Math.abs(c+m)>band)continue;
+   let score=0,n=0;for(const q of rows){const v=candidate(q,c,m);if(v.hit){n++;score+=v.score}}
+   score-=.08*(Math.abs(c)+Math.abs(c+m))/band*rows.length;
+   if(n>=27&&(!bestFit||score>bestFit.score))bestFit={c,m,score};
+  }
+  if(!bestFit)return null;let {c,m}=bestFit;
+  const found=rows.map(q=>{const v=candidate(q,c,m);return v.hit?{t:q.t,d:v.hit.d}:null}).filter(Boolean);
+  const err=found.map(q=>Math.abs(q.d-c-m*q.t)),tol=Math.max(1.25,Math.min(3.5,med(err)*2.8));
+  const inliers=found.filter(q=>Math.abs(q.d-c-m*q.t)<=tol);
+  if(inliers.length<Math.max(27,rows.length*.65)||inliers.at(-1).t-inliers[0].t<.58)return null;
+  let st=0,sd=0,stt=0,std=0;for(const q of inliers){st+=q.t;sd+=q.d;stt+=q.t*q.t;std+=q.t*q.d}
+  const n=inliers.length,den=n*stt-st*st;m=den?(n*std-st*sd)/den:m;c=(sd-m*st)/n;
+  const residual=Math.sqrt(inliers.reduce((s,q)=>s+(q.d-c-m*q.t)**2,0)/n);
+  if(Math.abs(c)>band||Math.abs(c+m)>band||residual>2.2)return null;
+  const p={x:a.x+nx*c,y:a.y+ny*c},v={x:b.x-a.x+nx*m,y:b.y-a.y+ny*m};
+  lines.push({p,v,residual,support:n/45});
+ }
+ const corners=lines.map((line,i)=>{
+  const u=lines[(i+3)%4],v=line,det=u.v.x*v.v.y-u.v.y*v.v.x;
+  if(Math.abs(det)<S*S*.3)return null;
+  const t=((v.p.x-u.p.x)*v.v.y-(v.p.y-u.p.y)*v.v.x)/det;
+  return {x:u.p.x+t*u.v.x,y:u.p.y+t*u.v.y};
+ });
+ if(corners.some((p,i)=>!p||D(p,ref[i])>band*1.7||p.x<0||p.y<0||p.x>=w||p.y>=h))return null;
+ const err=Math.max(.5,...lines.map(q=>q.residual));
+ return {p:corners,errorPx:err,support:Math.min(...lines.map(q=>q.support))};
+}
+
+// Near-parallel opposite sides can be produced by sub-pixel edge error.
+// Use the least-squares affine fit ONLY if every corner moves by no more
+// than the measured uncertainty. Genuine perspective is left projective.
+function digital53StableCorners(ref,errorPx=1){
+ const copy=ref.map(p=>({x:p.x,y:p.y}));
+ if(copy.length!==4)return {p:copy,affine:false};
+ const dx=copy[0].x+copy[2].x-copy[1].x-copy[3].x,dy=copy[0].y+copy[2].y-copy[1].y-copy[3].y;
+ const S=Math.min(...copy.map((p,i)=>Math.hypot(p.x-copy[(i+1)%4].x,p.y-copy[(i+1)%4].y)));
+ if(Math.hypot(dx,dy)/4>Math.min(Math.max(.5,errorPx),S*.007))return {p:copy,affine:false};
+ return {p:copy.map((p,i)=>({x:p.x-(i%2?-1:1)*dx/4,y:p.y-(i%2?-1:1)*dy/4})),affine:true};
+}
+// Sensitivity estimate, not a measurement of physical accuracy. Perturb
+// each observed corner by its pixel uncertainty; test only the sample at
+// extrema (constant size, independent of the number of construction nodes).
+function digital53CalibrationRisk(makeH,ref,w,h,outline,errorPx,outputFactor=1){
+ if(outline.length<3||ref.length!==4)return 0;
+ const points=[];
+ for(const [x,y] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]]){
+  let best=outline[0];for(const p of outline)if(x*p.x+y*p.y>x*best.x+y*best.y)best=p;
+  if(!points.includes(best))points.push(best);
+ }
+ try{
+  const stable=digital53StableCorners(ref,errorPx),H=makeH(stable.p,w,h),q=points.map(H);
+  let worst=0;
+  for(let i=0;i<4;i++)for(const axis of ['x','y'])for(const s of [-1,1]){
+   let trial=ref.map(p=>({...p}));trial[i][axis]+=s*errorPx;
+   // Assess unresolved projective sensitivity even for a nearly affine
+   // photo. No optional measurement or alteration of the geometry.
+   const mapped=points.map(makeH(trial,w,h));
+   for(let a=0;a<q.length;a++)for(let b=a+1;b<q.length;b++){
+    const d=Math.hypot(q[a].x-q[b].x,q[a].y-q[b].y),v=Math.hypot(mapped[a].x-mapped[b].x,mapped[a].y-mapped[b].y);
+    worst=Math.max(worst,Math.abs(v-d));
+   }
+  }
+  return worst*outputFactor;
+ }catch{return Infinity}
+}
+
 // Transform offset from old zoom to new zoom around a screen-coordinate anchor.
 // Works for both directions of the underlying world axes (photo and Cartesian view).
 function digital40Zoom(offset,zoom,mult,anchor,center,min=.6,max=24){
