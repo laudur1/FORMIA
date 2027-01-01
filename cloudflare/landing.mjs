@@ -944,7 +944,7 @@ export default "<!doctype html><html lang=\"es\"><head><meta charset=utf-8>\n"+
 " }).catch(()=>{diagramSource=null});\n"+
 "}\n"+
 "\n"+
-"const files={\"05\": \"/portada/05_Tendido.png\", \"06\": \"/portada/06_Ahorro.png\", \"03\": \"/portada/03_Escalado.png\", \"Extraccion.mp4\": \"/portada/Extraccion.mp4?v=db55fd70\", \"07\": \"/portada/07_Ficha_tecnica.png\", \"215005.webp\": \"/portada/215005.webp\", \"Elongacion.mp4\": \"/portada/Elongacion.mp4?v=0bce48e0\", \"En.mp4\": \"/portada/En.mp4?v=a89ef69b\", \"04\": \"/portada/04_Plano_vinculado.png\"};\n"+
+"const files={\"05\": \"/portada/05_Tendido.png\", \"06\": \"/portada/06_Ahorro.png\", \"Escalado.mp4\": \"/portada/Escalado.mp4?v=69dab868\", \"Extraccion.mp4\": \"/portada/Extraccion.mp4?v=db55fd70\", \"07\": \"/portada/07_Ficha_tecnica.png\", \"215005.webp\": \"/portada/215005.webp\", \"Elongacion.mp4\": \"/portada/Elongacion.mp4?v=0bce48e0\", \"En.mp4\": \"/portada/En.mp4?v=a89ef69b\", \"04\": \"/portada/04_Plano_vinculado.png\"};\n"+
 "const data=[\n"+
 "  [\n"+
 "    \"Trazado\",\n"+
@@ -968,7 +968,7 @@ export default "<!doctype html><html lang=\"es\"><head><meta charset=utf-8>\n"+
 "  ],\n"+
 "  [\n"+
 "    \"Escalado\",\n"+
-"    \"03\",\n"+
+"    \"Escalado.mp4\",\n"+
 "    \"Elige una talla base. Define cuánto se mueve cada punto en horizontal y vertical para formar el nido.\"\n"+
 "  ],\n"+
 "  [\n"+
