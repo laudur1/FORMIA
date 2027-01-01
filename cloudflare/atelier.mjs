@@ -1,3 +1,4 @@
+import { patchExactCalibration59 } from './digitization-precision59.mjs';
 import { patchDigitizationPrecision58 } from './digitization-precision58.mjs';
 import { patchDigitization38 } from './digitization-assistant.mjs';
 import { patchLocalizationReview57 } from './localization-review57.mjs';
@@ -15,4 +16,4 @@ import p7 from './editor/part-7.mjs';
 import p8 from './editor/part-8.mjs';
 import p9 from './editor/part-9.mjs';
 import p10 from './editor/part-10.mjs';
-export default patchDigitizationPrecision58(patchLocalizationReview57(patchGradingLocalization56(localizeEditor(patchDigitization38(patchGuide36([p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10].join('')))))));
+export default patchExactCalibration59(patchDigitizationPrecision58(patchLocalizationReview57(patchGradingLocalization56(localizeEditor(patchDigitization38(patchGuide36([p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10].join(''))))))));

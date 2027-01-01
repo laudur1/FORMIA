@@ -18,7 +18,7 @@ for(const width of [1,2,3.5]){
  for(const factor of [1,2,4]){
   const quality=calibrate(H0,ref,[],String(factor),true),map=p=>{let q=H0(p);return {x:q.x*quality.outputFactor,y:q.y*quality.outputFactor}},expected=[19.75*factor,22.5*factor];
   const before=error(raw.outline.map(map),expected),after=error(fixed.outline.map(map),expected);maxBefore=Math.max(maxBefore,before);maxAfter=Math.max(maxAfter,after);
-  assert(after<.012,JSON.stringify({width,factor,before,after}));assert(after<before||before<.012);
+  assert(after<.003,JSON.stringify({width,factor,before,after}));assert(after<before||before<.012);
  }
 }
 console.log('End-to-end rectangular drawn pattern 1:1, 1:2, 1:4 max absolute error (mm)',maxBefore*10,'->',maxAfter*10);
