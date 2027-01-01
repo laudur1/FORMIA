@@ -1,4 +1,4 @@
-export default "<!doctype html><html lang=\"es\"><head><meta charset=utf-8>\n"+
+export default "<!doctype html><html lang=\"es\"><head><meta charset=utf-8><link rel=preload as=image fetchpriority=high href=/portada/Extraccion-bae91c9b.webp>\n"+
 "<script>\n"+
 "(()=>{\n"+
 " const url=new URL(location.href);\n"+
@@ -15,7 +15,7 @@ export default "<!doctype html><html lang=\"es\"><head><meta charset=utf-8>\n"+
 ".active{background:white;color:#143db8;box-shadow:0 1px 5px #18274120}\n"+
 ".hero{display:grid;grid-template-columns:43% 54%;gap:3%;align-items:center;padding-block:5vw 6vw}.a{background:#07192e;color:white}.a .logo i,.a em,.a .hero small{color:#72e1fa}.a .pill{background:#72e1fa;color:#07192e}\n"+
 "h1,h2,h3,p{margin:0}h1,h2{font:normal clamp(54px,5.55vw,108px)/.99 Georgia;letter-spacing:-.048em;margin:26px 0}em,small{color:#2855dc}small{font:600 11px monospace;letter-spacing:1.8px;text-transform:uppercase}p{line-height:1.58;color:#475d76;font-size:17px;max-width:46ch}.hero p{max-width:39ch}.a .hero p{color:#bfd0e4}.actions{display:flex;align-items:center;flex-wrap:wrap;gap:24px;margin:31px 0 16px}.actions a+a{font-size:15px;border-bottom:1px solid;padding-bottom:3px}aside{font-size:13px;opacity:.8;line-height:1.55}\n"+
-".movie{border-radius:16px;overflow:hidden;border:1px solid #779abe55;position:relative}.movie{background:#0f2b48;box-shadow:0 18px 70px #007baa25}.movie video{width:100%;height:auto;aspect-ratio:16/9;object-fit:contain;display:block}.controls{padding:16px 20px;font:13px monospace}.controls button{padding:6px}.bar{height:3px;background:#324866}.bar div{height:100%;background:#72e1fa}\n"+
+".movie{border-radius:16px;overflow:hidden;border:1px solid #779abe55;position:relative}.movie{background:#0f2b48;box-shadow:0 18px 70px #007baa25}#view.video-frame{aspect-ratio:16/9}#view.video-frame video{aspect-ratio:16/9;object-fit:contain}.movie video{width:100%;height:auto;aspect-ratio:16/9;object-fit:contain;display:block}.controls{padding:16px 20px;font:13px monospace}.controls button{padding:6px}.bar{height:3px;background:#324866}.bar div{height:100%;background:#72e1fa}\n"+
 "#tour{background:white;color:#0b213c;padding-block:70px}h2{font-size:clamp(39px,4vw,70px);margin:14px 0 32px}.gallery{display:grid;grid-template-columns:27% 70%;gap:3%;align-items:start}.tabs button{display:flex;width:100%;text-align:left;border-top:1px solid #d8dfeb;gap:18px;padding:20px 6px;align-items:center;font-size:18px}.tabs span{font:13px monospace;color:#667da0}.tabs [aria-pressed=true]{color:#2657dc;font-weight:bold;border-color:#2657dc}.tabs [aria-pressed=true]:after{content:'→';margin-left:auto}.media{background:#0b213c;border-radius:10px;overflow:hidden;display:grid;aspect-ratio:2.3;align-items:center}.media>*{width:100%;display:block}.caption{margin-top:20px}.caption p{max-width:65ch;font-size:16px}.caption button{flex:none;color:#2353c9}dialog{width:97vw;max-width:none;border:0;background:#081d35;color:white;padding:14px}dialog::backdrop{background:#020c1be0}dialog button{display:block;margin:0 0 15px auto}dialog .media{aspect-ratio:auto}dialog img,dialog video{max-height:80vh;object-fit:contain}\n"+
 "#plan{background:#e7efff;color:#0b213c;display:grid;grid-template-columns:1fr 1fr;gap:6%;padding-block:70px}#plan p{font-size:16px}h3{font:36px Georgia;margin:13px 0}footer{font-size:14px}details{margin-top:18px;max-width:52ch}summary{cursor:pointer;font-weight:bold}details p{margin-top:12px}\n"+
 "@media(max-width:900px){nav a:not(.outline){display:none}.hero,.gallery,#plan{grid-template-columns:1fr;gap:32px}.hero{padding-block:48px}.tabs{display:flex;flex-wrap:wrap;gap:8px}.tabs button{width:auto;border:1px solid #c6d4e9;padding:10px;border-radius:6px;font-size:14px}.tabs span,.tabs [aria-pressed=true]:after{display:none}h1{font-size:clamp(47px,9vw,75px)}.caption,footer{align-items:start;flex-direction:column}.logo{font-size:18px;letter-spacing:2px}.controls{padding:10px;font-size:11px;gap:6px}.outline{font-size:13px;padding:10px 13px}.actions{gap:14px}.hero p{font-size:16px}header{padding-block:20px}#tour,#plan{padding-block:45px}}\n"+
@@ -32,7 +32,7 @@ export default "<!doctype html><html lang=\"es\"><head><meta charset=utf-8>\n"+
 "<h1 class=onlyA>Del trazo<br>al <em>corte.</em></h1><p class=onlyA>Traza tus moldes, escala cada pieza y prepara el corte de tu colección desde el navegador.</p>\n"+
 "<div class=actions><a class=pill href=\"#tour\">Ver ejemplos <span>↓</span></a><a href=\"/?registro=1\">Solicitar 7 días gratis</a></div>\n"+
 "<aside>Mira los videos y ejemplos sin crear una cuenta.</aside></div>\n"+
-"<div class=movie><video muted playsinline loop id=film preload=\"metadata\" aria-label=\"Extracción del patrón de un pantalón\"></video><div class=bar><div id=progress></div></div><div class=controls><button id=pause>Ⅱ Pausar</button><span>Extracción de patrón</span><button id=big>Ampliar ⤢</button></div></div>\n"+
+"<div class=movie><video muted playsinline loop id=film preload=auto poster=/portada/Extraccion-bae91c9b.webp src=/portada/Extraccion.mp4?v=db55fd70 aria-label=\"Extracción del patrón de un pantalón\"></video><div class=bar><div id=progress></div></div><div class=controls><button id=pause>Ⅱ Pausar</button><span>Extracción de patrón</span><button id=big>Ampliar ⤢</button></div></div>\n"+
 "</section>\n"+
 "<section id=tour><small>Dentro de FORM LVDV</small><h2>Del patrón a la producción.</h2><div class=gallery><div class=tabs></div><div><div class=media id=view></div><div class=\"row caption\"><p id=desc></p><button id=zoom>Ampliar ⤢</button></div></div></div></section>\n"+
 "<section id=plan><div><small>Para nuevas cuentas</small><h2>7 días gratis</h2><p>En el registro, marca «Solicitar 7 días gratis». La revisión de identidad puede tardar 24 horas o más. Tus siete días empiezan al aprobarse la solicitud.</p><div class=actions><a class=pill href=\"/?registro=1\">Crear cuenta</a></div></div>\n"+
@@ -993,14 +993,73 @@ export default "<!doctype html><html lang=\"es\"><head><meta charset=utf-8>\n"+
 "  ]\n"+
 "];\n"+
 "const $=s=>document.querySelector(s), tabs=$('.tabs'), modal=$('dialog'), film=$('#film'),motion=!matchMedia('(prefers-reduced-motion:reduce)').matches;\n"+
-"film.src=files['Extraccion.mp4'];film.muted=true;film.poster=files['215005.webp'];film.addEventListener('loadedmetadata',()=>{film.currentTime=10},{once:true});let run=v=>v.play().catch(()=>{if(v===film)pause.textContent=tr('▶ Reproducir')});if(motion)run(film);\n"+
+"film.muted=true;\n"+
+"const run=v=>v.play().catch(()=>{if(v===film&&v.paused)pause.textContent=tr('▶ Reproducir')});\n"+
+"if(motion)run(film);\n"+
+"const posters={\"Extraccion.mp4\":\"/portada/Extraccion-bae91c9b.webp\",\"En.mp4\":\"/portada/En-a6593665.webp\",\"Escalado.mp4\":\"/portada/Escalado-08963e29.webp\",\"Elongacion.mp4\":\"/portada/Elongacion-7e67445c.webp\"};\n"+
+"const players=new Map();\n"+
+"const connection=navigator.connection;\n"+
+"const limited=connection?.saveData||/2g|3g/.test(connection?.effectiveType||'');\n"+
+"function prepare(key){\n"+
+" if(!posters[key])return;\n"+
+" let v=players.get(key);\n"+
+" if(!v){\n"+
+"  v=document.createElement('video');\n"+
+"  v.controls=v.playsInline=v.muted=v.defaultMuted=true;\n"+
+"  v.poster=posters[key];v.preload='auto';v.src=files[key];\n"+
+"  players.set(key,v);\n"+
+" }\n"+
+" return v;\n"+
+"}\n"+
 "film.ontimeupdate=()=>progress.style.width=100*film.currentTime/film.duration+'%';\n"+
 "film.onplay=()=>pause.textContent=tr('Ⅱ Pausar');film.onpause=()=>pause.textContent=tr('▶ Reproducir');if(!motion)film.onpause();\n"+
 "pause.onclick=()=>film.paused?run(film):film.pause();\n"+
-"function show(i){activeTab=i;[...tabs.children].forEach((b,n)=>b.setAttribute('aria-pressed',i===n));let [label,f,d]=data[i],v=f.endsWith('mp4'),el=document.createElement(v?'video':'img');label=tr(label);if(v)el.src=files[f];else drawExample(el,f);el.alt=label;el.setAttribute('aria-label',label);if(v){el.controls=true;el.playsInline=true;el.muted=true;if(motion)run(el)}view.replaceChildren(el);desc.textContent=tr(d)}\n"+
-"data.forEach(([label],i)=>{let b=document.createElement('button');b.innerHTML='<span>0'+(i+1)+'</span>'+tr(label);b.onclick=()=>show(i);tabs.append(b)});show(2);\n"+
-"function enlarge(el){let copy=el.cloneNode();if(el.tagName==='VIDEO'){el.pause();copy.controls=true;copy.currentTime=el.currentTime;run(copy)}large.replaceChildren(copy);modal.showModal()}\n"+
-"big.onclick=()=>enlarge(film);zoom.onclick=()=>enlarge(view.firstChild);closeBtn.onclick=()=>modal.close();modal.onclose=()=>large.replaceChildren();\n"+
+"function show(i){\n"+
+" activeTab=i;[...tabs.children].forEach((b,n)=>b.setAttribute('aria-pressed',i===n));\n"+
+" const [name,key,d]=data[i],label=tr(name),video=prepare(key),el=video||document.createElement('img');\n"+
+" const prev=view.firstChild;\n"+
+" if(prev!==el&&prev?.tagName==='VIDEO')prev.pause();\n"+
+" if(!video){el.alt=label;drawExample(el,key)}\n"+
+" el.setAttribute('aria-label',label);\n"+
+" view.classList.toggle('video-frame',!!video);\n"+
+" if(prev!==el)view.replaceChildren(el);\n"+
+" desc.textContent=tr(d);\n"+
+" if(video){\n"+
+"  if(video.error)video.load();\n"+
+"  if(video.ended)video.currentTime=0;\n"+
+"  if(motion)run(video);\n"+
+" }\n"+
+"}\n"+
+"data.forEach(([label,key],i)=>{\n"+
+" let b=document.createElement('button');b.innerHTML='<span>0'+(i+1)+'</span>'+tr(label);\n"+
+" if(posters[key])for(const event of ['pointerenter','focus','pointerdown'])b.addEventListener(event,()=>prepare(key),{once:true});\n"+
+" b.onclick=()=>show(i);tabs.append(b)\n"+
+"});show(2);\n"+
+"if(!limited){\n"+
+" const warm=()=>{\n"+
+"  if(document.hidden){document.addEventListener('visibilitychange',warm,{once:true});return}\n"+
+"  for(const key of Object.keys(posters))prepare(key);\n"+
+" };\n"+
+" if(film.readyState>=3)warm();else{\n"+
+"  const timer=setTimeout(warm,2200);\n"+
+"  film.addEventListener('canplay',()=>{clearTimeout(timer);warm()},{once:true});\n"+
+" }\n"+
+"}\n"+
+"let restore=null;\n"+
+"function enlarge(el){\n"+
+" if(el.tagName!=='VIDEO'){large.replaceChildren(el.cloneNode());modal.showModal();return}\n"+
+" const holder=document.createElement('div'),controls=el.controls;\n"+
+" holder.style.aspectRatio='16/9';holder.style.width='100%';\n"+
+" el.replaceWith(holder);large.replaceChildren(el);el.controls=true;\n"+
+" modal.showModal();run(el);\n"+
+" restore=()=>{\n"+
+"  const playing=!el.paused&&!el.ended;\n"+
+"  holder.replaceWith(el);el.controls=controls;\n"+
+"  if(playing)run(el);\n"+
+" };\n"+
+"}\n"+
+"big.onclick=()=>enlarge(film);zoom.onclick=()=>enlarge(view.firstChild);closeBtn.onclick=()=>modal.close();\n"+
+"modal.onclose=()=>{restore?.();restore=null;large.replaceChildren()};\n"+
 "\n"+
 "const form=document.getElementById('ask'),out=form.querySelector('output'),send=form.querySelector('button');\n"+
 "\n"+
