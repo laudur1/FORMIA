@@ -249,6 +249,85 @@ function digital40Zoom(offset,zoom,mult,anchor,center,min=.6,max=24){
 
 // Photo vectorization, entirely local. Work is bounded by pixel and path limits.
 // Outputs image-space geometry; calibration is applied later to every point.
+// Independent raster scales can follow different sides of a broken ink
+// stroke. Retry only when several near-tangent internal fragments are
+// swallowed by a candidate boundary. Recover the supported local arc,
+// never replace the entire piece with a coarser resampling.
+function digital52RecoverGeometry(primary,alternative,reference){
+ const D=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),sub=(a,b)=>({x:a.x-b.x,y:a.y-b.y}),dot=(a,b)=>a.x*b.x+a.y*b.y,cr=(a,b)=>a.x*b.y-a.y*b.x,unit=a=>{const d=Math.hypot(a.x,a.y)||1;return{x:a.x/d,y:a.y/d}},clamp=x=>Math.max(0,Math.min(1,x));
+ const ref=reference.reduce((s,a,i)=>s+D(a,reference[(i+1)%reference.length]),0)/reference.length;
+ const tol=Math.max(2,ref*.019),maxMove=ref*.078,minLength=ref*.10;
+ const len=p=>p.reduce((s,a,i)=>i?s+D(a,p[i-1]):0,0),area=p=>p.reduce((s,a,i)=>s+cr(a,p[(i+1)%p.length]),0)/2;
+ const nearest=(q,p,closed=false)=>{let best={d:Infinity};for(let i=0;i<p.length-(closed?0:1);i++){const a=p[i],b=p[(i+1)%p.length],u=sub(b,a),t=clamp(dot(sub(q,a),u)/(dot(u,u)||1)),v={x:a.x+t*u.x,y:a.y+t*u.y},d=D(q,v);if(d<best.d)best={d,p:v,i,t,u:unit(u)}}return best};
+ const inside=(q,p)=>{let b=false;for(let i=0,j=p.length-1;i<p.length;j=i++){const a=p[i],v=p[j];if((a.y>q.y)!==(v.y>q.y)&&q.x<(v.x-a.x)*(q.y-a.y)/(v.y-a.y)+a.x)b=!b}return b};
+ const sample=(p,step=tol)=>{let out=[];for(let i=1;i<p.length;i++){let a=p[i-1],b=p[i],n=Math.max(1,Math.ceil(D(a,b)/step));for(let j=0;j<n;j++)out.push({x:a.x+(b.x-a.x)*j/n,y:a.y+(b.y-a.y)*j/n})}return out.concat(p.at(-1))};
+ if(primary?.reason!=='ok'||primary.kind!=='drawn'||primary.outline?.length<4||primary.outline.length>400||primary.paths.length>90)return alternative?primary:false;
+ const o=primary.outline,paths=primary.paths,ends=[];
+ for(let i=0;i<paths.length;i++){const v=paths[i];if(v.closed||v.p.length<2||len(v.p)<minLength)continue;
+  for(const head of [true,false]){const q=head?v.p:v.p.slice().reverse(),a=q[0],b=q.find(p=>D(a,p)>=ref*.035)||q.at(-1),u=unit(sub(b,a)),hit=nearest(a,o,true);if(hit.d<tol*.38&&Math.abs(dot(u,hit.u))>.86)ends.push({i,a,u})}
+ }
+ let pairs=[];for(let i=0;i<ends.length;i++)for(let j=i+1;j<ends.length;j++){const a=ends[i],b=ends[j],d=D(a.a,b.a),u=unit(sub(b.a,a.a));if(a.i===b.i||d<ref*.035||d>ref*.74||Math.min(-dot(a.u,u),dot(b.u,u),-dot(a.u,b.u))<.89)continue;pairs.push([a.i,b.i])}
+ if(!alternative)return pairs.length>0;
+ if(!pairs.length||alternative.reason!=='ok'||alternative.kind!=='drawn'||alternative.outline?.length<4||alternative.outline.length>400||alternative.paths.length>100)return primary;
+ let alt=alternative.outline;
+ if(area(o)*area(alt)<0)alt=alt.slice().reverse();
+ if(Math.abs(area(alt)/area(o)-1)>.055||o.some(q=>nearest(q,alt,true).d>maxMove*1.5)||alt.some(q=>nearest(q,o,true).d>maxMove*1.5))return primary;
+ const options=[],sampled=paths.map((p,i)=>({p,i,L:p.p.length>=2?len(p.p):0,samples:p.p.length>=2?sample(p.p):[]}));
+ for(const v of alternative.paths){
+  if(v.closed||v.p.length<2||len(v.p)<ref*.45)continue;
+  const matched=sampled.filter(z=>!z.p.closed&&z.L>=minLength&&z.samples.filter(q=>nearest(q,v.p).d<=tol).length/z.samples.length>=.82);
+  const ids=new Set(matched.map(z=>z.i));if(!pairs.some(([i,j])=>ids.has(i)&&ids.has(j)))continue;
+  if(len(v.p)-Math.max(...matched.map(z=>z.L))<ref*.10)continue;
+  // The secondary contour must independently enclose the recovered line.
+  if(sample(v.p).some(q=>!inside(q,alt)&&nearest(q,alt,true).d>tol*.35))continue;
+  options.push({v,matched,ids,L:matched.reduce((s,z)=>s+z.L,0)});
+ }
+ options.sort((a,b)=>b.L-a.L);
+ for(const {v,matched,ids} of options){
+  const bad=o.map((q,i)=>({q,i,d:nearest(q,alt,true).d})).filter(z=>z.d>tol*.55&&inside(z.q,alt)&&nearest(z.q,v.p).d<tol*.85).map(z=>z.i);
+  if(!bad.length)continue;
+  // Find the shortest cyclic run containing the suspect boundary points,
+  // then extend to stable common anchors outside the damaged portion.
+  const N=o.length;let cut=0,gap=-1;
+  for(let i=0;i<bad.length;i++){const d=(bad[(i+1)%bad.length]-bad[i]+N)%N||N;if(d>gap){gap=d;cut=i}}
+  let a=bad[(cut+1)%bad.length],b=bad[cut];for(let k=0;k<N/3;k++){a=(a+N-1)%N;if(nearest(o[a],alt,true).d<tol*.48)break}
+  for(let k=0;k<N/3;k++){b=(b+1)%N;if(nearest(o[b],alt,true).d<tol*.48)break}
+  const count=(b-a+N)%N;if(count<2||count>N*.55)continue;
+  const A=nearest(o[a],alt,true),B=nearest(o[b],alt,true);if(Math.max(A.d,B.d)>tol)continue;
+  const old=[o[a]];for(let k=1;k<=count;k++)old.push(o[(a+k)%N]);
+  const arc=[o[a],A.p];let k=(A.i+1)%alt.length,guard=0;
+  // When both projections are on the same edge, retain their order.
+  if(A.i!==B.i||A.t>B.t){while(k!==(B.i+1)%alt.length&&guard++<alt.length){arc.push(alt[k]);k=(k+1)%alt.length}}
+  arc.push(B.p,o[b]);
+  const replaced=arc.filter((q,i,p)=>!i||D(q,p[i-1])>.04),L=len(old);
+  if(len(replaced)<L*.72||len(replaced)>L*1.38||replaced.some(q=>nearest(q,old).d>maxMove))continue;
+  const outline=replaced.concat(Array.from({length:N-count-1},(_,i)=>o[(b+1+i)%N]));
+  if(outline.length>550||area(outline)/area(o)<.997||area(outline)/area(o)>1.05)continue;
+  // Refuse changed topology / a self-crossing contour.
+  let crosses=false;for(let i=0;i<outline.length&&!crosses;i++){const a=outline[i],b=outline[(i+1)%outline.length],u=sub(b,a);
+   for(let j=i+2;j<outline.length;j++){if(!i&&j===outline.length-1)continue;const c=outline[j],d=outline[(j+1)%outline.length],w=sub(d,c),den=cr(u,w);if(Math.abs(den)<1e-9)continue;const q=sub(c,a),t=cr(q,w)/den,f=cr(q,u)/den;if(t>1e-7&&t<1-1e-7&&f>1e-7&&f<1-1e-7){crosses=true;break}}
+  }if(crosses)continue;
+  const recovered=v.p.slice(),oldEnds=matched.flatMap(z=>[z.p.p[0],z.p.p.at(-1)]);
+  for(const j of [0,recovered.length-1]){const q=recovered[j],close=oldEnds.reduce((a,b)=>D(q,b)<D(q,a)?b:a,oldEnds[0]);if(D(close,q)<tol*1.6&&(inside(close,outline)||nearest(close,outline,true).d<.05))recovered[j]=close}
+  if(sample(recovered,tol*.6).some(q=>!inside(q,outline)&&nearest(q,outline,true).d>.12))continue;
+  // Preserve all unaffected traces. If a guide met the old replaced
+  // border, extend it along its own direction to the new border.
+  const result=[];for(let i=0;i<paths.length;i++){
+   if(ids.has(i))continue;const item=paths[i],p=item.p.slice();
+   if(!item.closed&&p.length>=2)for(const k of [0,p.length-1]){
+    const q=p[k],oldHit=nearest(q,o,true),hit=nearest(q,outline,true);if(oldHit.d>tol*.25||hit.d<.001||hit.d>maxMove)continue;
+    const u=unit(sub(q,p[k===0?1:k-1]));if(Math.abs(dot(u,oldHit.u))>.8)continue;let best=null;
+    for(let j=0;j<outline.length;j++){const a=outline[j],b=outline[(j+1)%outline.length],w=sub(b,a),den=cr(u,w);if(Math.abs(den)<1e-9)continue;const r=sub(a,q),t=cr(r,w)/den,f=cr(r,u)/den;if(t< -tol*.3||t>maxMove||f<0||f>1)continue;if(!best||Math.abs(t)<Math.abs(best.t))best={t,p:{x:q.x+u.x*t,y:q.y+u.y*t}}}
+    if(best)p[k]=best.p;
+   }
+   if(p.some(q=>!inside(q,outline)&&nearest(q,outline,true).d>.12)){crosses=true;break}result.push({...item,p});
+  }
+  if(crosses)continue;result.splice(Math.min(...ids),0,{...v,p:recovered});
+  return {...primary,outline,paths:result,localRecovery52:true};
+ }
+ return primary;
+}
+
 function digital41Vectorize(rgba,w,h,reference,sensitivity=55,preferred='auto'){
  const n=w*h;if(!Number.isInteger(w)||!Number.isInteger(h)||w<32||h<32||n>3300000||rgba.length!==n*4||reference.length!==4)return {reason:'invalid'};
  const inside=(p,x,y)=>{let yes=false;for(let i=0,j=p.length-1;i<p.length;j=i++){const a=p[i],b=p[j];if((a.y>y)!==(b.y>y)&&x<(b.x-a.x)*(y-a.y)/(b.y-a.y)+a.x)yes=!yes}return yes};
@@ -1425,6 +1504,22 @@ function cleanDrawnPaths(input, tracks){
    return p.length>=2?{...v,p}:v;
   })
  }
+ // Short ruler-drawn links between two construction junctions must not
+ // be turned into a smooth bow. A short angled end can be real geometry.
+ function keepRulerJunctions(paths,refPixels,verify){
+  const D=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),u=(a,b)=>{const L=D(a,b)||1;return{x:(b.x-a.x)/L,y:(b.y-a.y)/L}},dot=(a,b)=>a.x*b.x+a.y*b.y;
+  const tol=Math.max(.6,refPixels*.012),min=Math.max(12,refPixels*.045);
+  return paths.map((v,i)=>{
+   if(!v.curved||v.closed||v.p.length!==3)return v;
+   let [a,b,c]=v.p,A=D(a,b),B=D(b,c);
+   if(Math.max(A,B)<refPixels*.14||Math.min(A,B)>refPixels*.11||Math.min(A,B)<min*.36||Math.max(A,B)<Math.min(A,B)*2.7||dot(u(a,b),u(b,c))>.988)return v;
+   const join=paths.find(o=>o!==v&&!o.closed&&o.p.length>=2&&D(o.p[0],o.p.at(-1))>refPixels*.23&&[o.p[0],o.p.at(-1)].some(q=>D(q,b)<tol));
+   if(!join)return v;
+   const q=D(join.p[0],b)<D(join.p.at(-1),b)?join.p[0]:join.p.at(-1);
+   if(!verify(a,q)||!verify(q,c))return v;
+   return {...v,p:[a,q,c],curved:false};
+  })
+ }
  // Fair curves as if they had been drawn with a pattern ruler. Work on
  // the calibrated trace topology, not on raw pixel stairs. Corners,
  // small notches, line endpoints and real intersections are constraints,
@@ -1624,7 +1719,7 @@ function cleanDrawnPaths(input, tracks){
  const rawVectors=vectors;
  if(kind==='drawn'&&vectors.length<=110&&totalPoints<=2800){vectors=cleanDrawnPaths(vectors,tracks)}else if(kind==='drawn')limited=true;
  vectors=stripGrainlines(vectors,rawVectors);
- if(kind==='drawn'){const polished=polishJunctions(outline,vectors,refPixels);outline=polished.outline;vectors=restoreGuideRelief(outline,polished.paths,tracks,refPixels,verifyReliefStroke);const fair=fairDraftedCurves(outline,vectors,refPixels);outline=fair.outline;vectors=joinExteriorGuide(outline,fair.paths,refPixels,verifyReliefStroke);}
+ if(kind==='drawn'){const polished=polishJunctions(outline,vectors,refPixels);outline=polished.outline;vectors=restoreGuideRelief(outline,polished.paths,tracks,refPixels,verifyReliefStroke);vectors=keepRulerJunctions(vectors,refPixels,verifyReliefStroke);const fair=fairDraftedCurves(outline,vectors,refPixels);outline=fair.outline;vectors=joinExteriorGuide(outline,fair.paths,refPixels,verifyReliefStroke);}
  return {reason:'ok',kind,outline,paths:vectors,enhanced,limited,inkCount,strokeInset,excludedLabels,annotationRegions};
 }
 `;
