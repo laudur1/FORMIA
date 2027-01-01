@@ -1,3 +1,4 @@
+import { phoneRequest60, isAccountDocument60, isStandaloneAccount60, requiresPhoneApiBlock60, deviceError60, deviceNotice60, deviceBootstrap60, mobileLanding60 } from './device-access60.mjs';
 import landing from './landing.mjs';
 import {patchTrialShell} from './trial-shell.mjs';
 import {expireReviews} from './trial-identity.mjs';
@@ -8,6 +9,9 @@ import { eligible, message, reminderUntil } from './reminders.mjs';
 import atelier from './atelier.mjs';
 import { createHash } from 'node:crypto';
 let shellPreferenceCache36=null;
+const publicLanding60=mobileLanding60(landing);
+const deviceHead60={landing:deviceBootstrap60('landing'),phone:deviceBootstrap60('landing',true),account:deviceBootstrap60('account')};
+const addDeviceVary60=headers=>headers.append('vary','User-Agent, Sec-CH-UA-Mobile');
 const allowedGet=new Set(['config','diagnostic','verify','status','account','atelier','projects','project','backup_get','admin','retract_status']);
 const json=(body,status=200)=>Response.json(body,{status,headers:{'cache-control':'no-store','x-content-type-options':'nosniff'}});
 const error=(status,message,extra={})=>json({error:message,...extra},status);
@@ -95,33 +99,50 @@ const adsHead = `<script id="form-ads-base">
 
 export default {
  async fetch(req,env){
-  const url=new URL(req.url);
+  const url=new URL(req.url),phone60=phoneRequest60(req),navigation60=['GET','HEAD'].includes(req.method);
+  if(url.pathname==='/device-required'&&navigation60)return deviceNotice60(req,url);
   if(['/api','/.netlify/functions/api','/submissions'].includes(url.pathname)){
+   if(requiresPhoneApiBlock60(req,url)){
+    if(navigation60&&(url.searchParams.get('action')==='verify'||req.headers.get('sec-fetch-dest')==='document'))return deviceNotice60(req,url);
+    return error(403,deviceError60(req,url),{code:'TABLET_OR_COMPUTER_REQUIRED'});
+   }
    try{return await stateStub(env).fetch(req)}catch(e){console.error('LDV Worker API failure',e.name);return error(503,'Servidor temporalmente no disponible. Consulta los registros de Cloudflare.');}
   }
-  // Only public assets are accessible; the editor is served through the authenticated API.
-  const isShell=url.pathname==='/'||url.pathname==='/index.html';
-  if(!isShell||!['GET','HEAD'].includes(req.method))return env.ASSETS.fetch(req);
-  const showLanding=!['registro','acceso','payment','open','PayerID','token','recovery_token','confirmation_token'].some(k=>url.searchParams.has(k));
+  // Only account documents are gated. Videos, public questions and all
+  // other public assets retain their existing routing and cache behavior.
+  if(navigation60&&phone60&&isAccountDocument60(url))return deviceNotice60(req,url);
+  if(navigation60&&isStandaloneAccount60(url)){
+   const r=await env.ASSETS.fetch(req);
+   if(!r.ok||!String(r.headers.get('content-type')).includes('text/html'))return r;
+   const headers=new Headers(r.headers);headers.delete('content-length');headers.delete('etag');headers.set('cache-control','no-cache');addDeviceVary60(headers);
+   if(req.method==='HEAD')return new Response(null,{status:r.status,headers});
+   return new HTMLRewriter().on('head',{element(element){element.prepend(deviceHead60.account,{html:true})}}).transform(new Response(r.body,{status:r.status,headers}));
+  }
+  // The editor is served through the authenticated API.
+  const isShell=url.pathname==='/'||/^\/index(?:\.html)?\/?$/i.test(url.pathname);
+  if(!isShell||!navigation60)return env.ASSETS.fetch(req);
+  const showLanding=!isAccountDocument60(url);
   let shellHtml,headers;
   if(showLanding){
    headers=new Headers({'content-type':'text/html; charset=utf-8','cache-control':'no-cache','x-content-type-options':'nosniff'});
+   addDeviceVary60(headers);
    if(req.method==='HEAD')return new Response(null,{headers});
-   shellHtml=landing;
+   shellHtml=publicLanding60;
   }else{
   const requestHeaders=new Headers(req.headers);
   requestHeaders.delete('if-none-match');requestHeaders.delete('if-modified-since');
-  const response=await env.ASSETS.fetch(new Request(req,{headers:requestHeaders}));
+  const assetUrl60=new URL(req.url);assetUrl60.pathname='/';
+  const response=await env.ASSETS.fetch(new Request(assetUrl60,{method:req.method,headers:requestHeaders}));
   if(!response.ok||!String(response.headers.get('content-type')).includes('text/html'))return response;
   headers=new Headers(response.headers);
-  headers.delete('etag');headers.delete('content-length');headers.set('cache-control','no-cache');
+  headers.delete('etag');headers.delete('content-length');headers.set('cache-control','no-cache');addDeviceVary60(headers);
   if(req.method==='HEAD')return new Response(null,{status:response.status,headers});
   const assetTag=response.headers.get('etag');
   if(assetTag&&shellPreferenceCache36?.etag===assetTag){shellHtml=shellPreferenceCache36.html;response.body?.cancel().catch(()=>{});}
   else{shellHtml=patchTrialShell(patchLanguagePreference36(await response.text()));if(assetTag)shellPreferenceCache36={etag:assetTag,html:shellHtml};}
   }
   return new HTMLRewriter().on('head',{element(element){
-    element.prepend(adsHead,{html:true});
+    element.prepend((showLanding?(phone60?deviceHead60.phone:deviceHead60.landing):deviceHead60.account)+adsHead,{html:true});
   }}).on('script#formia-i18n',{element(element){
     element.replace('<script src="/i18n-extra.js?v=35"></script><script src="/i18n-review57.js?v=57"></script><script id="formia-i18n" src="/i18n-runtime.js?v=57"></script>',{html:true});
   }}).transform(new Response(shellHtml,{status:200,headers}));
