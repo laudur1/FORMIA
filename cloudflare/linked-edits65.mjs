@@ -20,7 +20,7 @@ function linkedExpansion65(root,draft,baseIds,candidates) {
   const link=root.planLink41;
   if(!link||root.planFold108)return null;
   const own=new Set(link.refs.map(r=>r.id)), byId=new Map(draft.map(v=>[v.id,v]));
-  if(link.refs.some(r=>!byId.has(r.id)||w41Sig(byId.get(r.id))!==r.sig))return null;
+  if(link.refs.some(r=>!byId.has(r.id)))return null;
   const outside=draft.filter(o=>!baseIds.has(o.id)&&['line','poly','curve','arc'].includes(o.t)&&geo(o).p.some(p=>!w40Inside(p,link.base)));
   if(!outside.length)return null;
   const area=Math.abs(sgnArea(link.base)), hits=[];

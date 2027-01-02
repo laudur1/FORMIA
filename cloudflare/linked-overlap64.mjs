@@ -1,4 +1,14 @@
 // Each extracted contour owns intervals of paths, not necessarily whole objects.
+// Resolve a junction using only its two original paths. A former endpoint
+// may now lie in the middle of a longer hem.
+function linkedJunction67(a,b,r,s){
+  const x=w41Slice(a.p,r.end,r.end)[0],y=w41Slice(b.p,s.start,s.start)[0];
+  if(dist(x,y)<1e-7)return;
+  const onA=w41Param(a.p,y),onB=w41Param(b.p,x);
+  if(onA.d<1e-6&&onB.d>=1e-6)a.end=onA.t;
+  else if(onB.d<1e-6&&onA.d>=1e-6)b.start=onB.t;
+}
+
 function linkedRetie64(refs) {
   const sources = new Map(items.map(o => [o.id,o]));
   const paths = refs.map(r => {
@@ -13,7 +23,7 @@ function linkedRetie64(refs) {
     const old=r.p.at(-1);
     if (dist(old,s.p[0])>1e-5) continue;
     const left=partial(r.end), right=partial(s.start);
-    if (!left && !right) continue;
+    if (!left && !right){if(r.id!==s.id)linkedJunction67(a,b,r,s);continue;}
     if (r.id===s.id && r.i===s.i) {
       // A split introduced by another pattern need not move with the far end.
       if (left && right && Math.abs(r.end-s.start)<1e-8 && a.p.length===2) {
@@ -29,8 +39,8 @@ function linkedRetie64(refs) {
       if (q.d<1e-6) {
         if (left) a.end=q.t;
         else b.start=q.t;
+        continue;
       }
-      continue;
     }
     // Only intersect the two original neighbours, never a nearby sibling.
     let best=Infinity, hit;
@@ -86,7 +96,7 @@ export function patchLinkedOverlap64(html) {
     if (html.split(from).length!==2) throw Error('linked-overlap64: '+from);
     html=html.replace(from,()=>to);
   };
-  replace('function linkedBaseGroups197(os)',linkedRetie64+'\n'+linkedTrim64+'\n'+linkedContours64+'\nfunction linkedBaseGroups197(os)');
+  replace('function linkedBaseGroups197(os)',linkedRetie64+'\n'+linkedJunction67+'\n'+linkedTrim64+'\n'+linkedContours64+'\nfunction linkedBaseGroups197(os)');
   replace('refs=w41Replacement96(refs);let parts=refs.map(r=>','refs=w41Replacement96(refs);if(linkedLocal196&&linkedBaseline197)linkedRetie64(refs);let parts=refs.map(r=>');
   replace('if(!w41Contained(x,sourceP))','if(linkedLocal196&&linkedBaseline197?.baseIds.has(x.id)&&!old)continue;if(!w41Contained(x,sourceP))');
   replace('linkedCandidates198=linkedCandidatesBuild198(draft);','linkedCandidates198=linkedContours64(draft,roots,ctx.ids);');
