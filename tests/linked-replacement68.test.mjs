@@ -38,3 +38,36 @@ test('does not choose between ambiguous replacement chains',()=>{
  const t=setup(0,true);
  assert.equal(t.run(),undefined);
 });
+
+test('overlapping hem extensions stop at the original corners without shortening the drawing',()=>{
+ const t=setup(0);
+ t.scene[5].p[1]=P(3,-50);
+ t.scene[7].p[0]=P(27,-50);
+ const original=structuredClone(t.scene),next=t.run();
+ assert.deepEqual(Array.from(next.link.refs),[1,9,10,3,8,7]);
+ assert.deepEqual(t.scene,original);
+ assert.deepEqual(Array.from(next.link.base,q=>q.x),[0,30,36,30,0,-6]);
+});
+
+test('split crossings and count a reversed coincident interval only once',()=>{
+ const env={...ctx,EPS:1e-6,cr:(a,b)=>a.x*b.y-a.y*b.x,eq:(a,b)=>ctx.dist(a,b)<1e-6};
+ for(const name of ['xJunctionParts','linkedEdges69']){
+  const i=editor.indexOf('function '+name+'(');
+  runInNewContext(editor.slice(i,editor.indexOf('\n}',i)+2),env);
+ }
+ const parts=[[P(0,0),P(30,0)],[P(3,0),P(-6,0)],[P(27,-10),P(27,1)]].map((p,id)=>({o:{id},p}));
+ const edges=env.linkedEdges69(parts);
+ assert.equal(edges.length,6);
+ assert.deepEqual(Array.from(edges,e=>e.p.map(q=>q.x).join(':')).sort(),['0:-6','0:3','27:27','27:27','27:30','3:27']);
+});
+
+test('linked line preserves a flare but ordinary cardinal snapping still works',()=>{
+ const env={linkedDraft197:{},tool:'line',z:8,angleDiff:(a,b)=>Math.min(Math.abs(a-b),360-Math.abs(a-b))};
+ const i=editor.indexOf('function snapCardinalPoint(');
+ runInNewContext(editor.slice(i,editor.indexOf('\n',i)),env);
+ const draw=x=>env.snapCardinalPoint(P(0,0),P(x,-50)).x;
+ assert.equal(draw(-6),-6);
+ assert.ok(Math.abs(draw(.2))<1e-6);
+ env.linkedDraft197=null;
+ assert.ok(Math.abs(draw(-6))<1e-6);
+});

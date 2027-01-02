@@ -76,14 +76,29 @@ function linkedTrim64(adj,arcs,seen) {
   }
 }
 
+// V3 traverses planar faces. A crossing must be a vertex and a coincident
+// interval must appear exactly once, even when the paths run in reverse.
+function linkedEdges69(parts) {
+  const unique=new Set(),out=[];
+  const point=q=>Math.round(q.x*1e6)+','+Math.round(q.y*1e6);
+  for(const e of xJunctionParts(parts)){
+    const path=e.p.map(point);
+    const key=path.join(';'),inverse=path.reverse().join(';');
+    if(unique.has(key)||unique.has(inverse))continue;
+    unique.add(key);
+    out.push(e);
+  }
+  return out;
+}
+
 function linkedContours64(draft,roots,baseIds) {
-  const all=linkedCandidatesBuild198(draft);
+  const all=linkedCandidatesBuild198(draft,true);
   if (!roots.length) return all;
   const seen=new Set(all.map(c=>c.key));
   for (const root of roots) {
     const own=new Set(linkedRefs196(root).map(r=>r.id));
-    const subset=draft.filter(o=>own.has(o.id)||!baseIds.has(o.id));
-    if (subset.length===draft.length && !draft.some(o=>!baseIds.has(o.id))) continue;
+    const subset=draft.filter(o=>own.has(o.id)).concat(draft.filter(o=>!baseIds.has(o.id)&&!own.has(o.id)));
+    if (subset.length===draft.length) continue;
     for (const c of linkedCandidatesBuild198(subset,true)) {
       if (!seen.has(c.key)) {seen.add(c.key);all.push(c)}
     }
@@ -96,11 +111,15 @@ export function patchLinkedOverlap64(html) {
     if (html.split(from).length!==2) throw Error('linked-overlap64: '+from);
     html=html.replace(from,()=>to);
   };
-  replace('function linkedBaseGroups197(os)',linkedRetie64+'\n'+linkedJunction67+'\n'+linkedTrim64+'\n'+linkedContours64+'\nfunction linkedBaseGroups197(os)');
+  // Keep cardinal snapping for a nearly horizontal or vertical stroke.
+  // A long slanted leg must not be straightened solely by its angle.
+  replace('if(bestDiff>8)return b;let L=Math.hypot(dx,dy)', 'if(bestDiff>8||(linkedDraft197&&tool==="line"&&Math.min(Math.abs(dx),Math.abs(dy))*z>3))return b;let L=Math.hypot(dx,dy)');
+  replace('function linkedBaseGroups197(os)',linkedRetie64+'\n'+linkedJunction67+'\n'+linkedTrim64+'\n'+linkedEdges69+'\n'+linkedContours64+'\nfunction linkedBaseGroups197(os)');
   replace('refs=w41Replacement96(refs);let parts=refs.map(r=>','refs=w41Replacement96(refs);if(linkedLocal196&&linkedBaseline197)linkedRetie64(refs);let parts=refs.map(r=>');
   replace('if(!w41Contained(x,sourceP))','if(linkedLocal196&&linkedBaseline197?.baseIds.has(x.id)&&!old)continue;if(!w41Contained(x,sourceP))');
   replace('linkedCandidates198=linkedCandidatesBuild198(draft);','linkedCandidates198=linkedContours64(draft,roots,ctx.ids);');
   replace('function base115Cycles(os){','function base115Cycles(os,trim64=false){');
+  replace('parts=xParts();}finally{items=all;}', 'parts=xParts();if(trim64)parts=linkedEdges69(parts);}finally{items=all;}');
   replace('const angle=i=>{let p=arcs[i].p','if(trim64)linkedTrim64(adj,arcs,seen);const angle=i=>{let p=arcs[i].p');
   replace('function linkedCandidatesBuild198(draft){','function linkedCandidatesBuild198(draft,trim64=false){');
   replace('for(let c of base115Cycles(os)){','for(let c of base115Cycles(os,trim64)){');

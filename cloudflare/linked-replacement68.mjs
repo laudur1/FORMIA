@@ -11,6 +11,16 @@ function linkedReplacement68(piece,scene,ctx){
   if(!pool.length)return;
   const tol=.1, used=new Set(), pending=new Map(),es=[];
   let maxGap=0, budget=50000;
+  // The hem may continue past the original corner. Follow only the portion
+  // up to that corner; keep the remainder and its source ID in the drawing.
+  function trimAt(line,anchor){
+    const [a,b]=line.p,u=sub(b,a),l=dot(u,u);
+    if(!l)return null;
+    const t=dot(sub(anchor,a),u)/l;
+    if(t<=1e-7||t>=1-1e-7)return null;
+    const q=cadAt(a,b,t);
+    return dist(anchor,q)<=tol+1e-8?anchor:null;
+  }
   function route(start,end){
     if(dist(start,end)<=2*tol)return;
     const paths=[];
@@ -21,10 +31,13 @@ function linkedReplacement68(piece,scene,ctx){
       for(const o of pool){
         if(--budget<=0||paths.length>1)return;
         if(used.has(o.id))continue;
+        const entry=path.length?null:trimAt(o,start),exit=trimAt(o,end);
         for(const first of [0,1]){
-          if(dist(at,o.p[first])>tol+1e-8)continue;
+          if(!entry&&dist(at,o.p[first])>tol+1e-8)continue;
+          const from=entry||o.p[first],to=exit||o.p[1-first];
+          if(dot(sub(to,from),sub(o.p[1-first],o.p[first]))<=0)continue;
           used.add(o.id);
-          walk(o.p[1-first],path.concat({o,first}));
+          walk(to,path.concat({o,first,entry,exit}));
           used.delete(o.id);
         }
       }
@@ -43,12 +56,28 @@ function linkedReplacement68(piece,scene,ctx){
     if(!path)return;
     let a=start;
     for(let j=0;j<path.length;j++){
-      const {o,first}=path[j],n=path[j+1],tip=o.p[1-first];
+      const {o,first,entry,exit}=path[j],n=path[j+1],tip=exit||o.p[1-first];
       const b=n?cadAt(tip,n.o.p[n.first],.5):end;
       const gap=n?dist(tip,n.o.p[n.first]):dist(tip,end);
-      maxGap=Math.max(maxGap,gap,dist(a,o.p[first]));
+      maxGap=Math.max(maxGap,gap,dist(a,entry||o.p[first]));
       if(dist(a,b)<1e-5||dot(sub(b,a),sub(tip,o.p[first]))<=0)return;
-      const p=cp([a,b]),line={...o,p:first?p.slice().reverse():p};
+      const p=cp([a,b]),points=cp(o.p);
+      if(!entry)points[first]=cp(a);
+      if(!exit)points[1-first]=cp(b);
+      // If the joint is inside a longer line, keep the extra span and
+      // project that endpoint onto the repaired direction. Reject large edits.
+      const u=sub(b,a),len2=dot(u,u);
+      for(const k of [0,1]){
+        const clipped=k===first?entry:exit;
+        if(!clipped)continue;
+        const t=dot(sub(points[k],a),u)/len2;
+        if(k===first?t>1e-7:t<1-1e-7)return;
+        const q=cadAt(a,b,t),delta=dist(q,points[k]);
+        if(delta>tol+1e-8)return;
+        maxGap=Math.max(maxGap,delta);
+        if(delta>1e-8)points[k]=q;
+      }
+      const line={...o,p:points};
       pending.set(o,line.p);used.add(o.id);es.push({o:line,p});a=b;
     }
   }
