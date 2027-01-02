@@ -2,8 +2,8 @@
 // faces of the entire drawing. Only new straight segments can be snapped.
 function linkedReplacement68(piece,scene,ctx){
   const link=piece.planLink41;
-  if(!link||piece.planFold108||link.autoClosure11||link.gapsMM)return;
-  const sources=new Map(scene.map(o=>[o.id,o])),refs=link.refs.slice();
+  if(!link||piece.planFold108)return;
+  const sources=new Map(scene.map(o=>[o.id,o])),refs=cp(link.refs);
   const exists=r=>sources.has(r.id);
   if(refs.every(exists)||!refs.some(exists))return;
   if(refs.some(r=>exists(r)&&w41Sig(sources.get(r.id))!==r.sig))return;
@@ -43,16 +43,45 @@ function linkedReplacement68(piece,scene,ctx){
       }
     }
     walk(start,[]);
+    if(paths.length>1)budget=0;
     if(paths.length!==1||budget<=0)return;
     return paths[0];
+  }
+  // At a shared hem a family can end partway along a longer source line.
+  // Extend just its interval to the nearest new endpoint on the same rail.
+  // A parallel from another family is never a candidate for this operation.
+  function extend(ref,atEnd,anchor){
+    const o=sources.get(ref.id),k=atEnd?ref.p.length-1:0;
+    if(o?.t!=='line'||o.p.length!==2||dist(ref.p[k],anchor)>1e-6)return;
+    const v=sub(anchor,ref.p[atEnd?k-1:1]),u=sub(o.p[1],o.p[0]),len=dot(u,u);
+    if(!len)return;
+    let best=Infinity,hit;
+    for(const line of pool)for(const q of line.p){
+      if(--budget<=0)return;
+      const d=dist(anchor,q);
+      if(d<=tol||d>=best||dot(sub(q,anchor),v)<=0)continue;
+      const t=dot(sub(q,o.p[0]),u)/len;
+      if(t<0||t>1||dist(q,cadAt(o.p[0],o.p[1],t))>1e-6)continue;
+      best=d;hit=q;
+    }
+    return hit;
   }
   const wrapped=!exists(refs[0])&&!exists(refs.at(-1));
   if(wrapped)while(!exists(refs[0]))refs.push(refs.shift());
   for(let i=0;i<refs.length;){
-    const r=refs[i++];
-    if(exists(r)){es.push({o:sources.get(r.id),p:cp(r.p)});continue}
+    const index=i,r=refs[i++];
+    if(exists(r)){es.push({o:sources.get(r.id),p:r.p});continue}
     while(i<refs.length&&!exists(refs[i]))i++;
-    const start=r.p[0],end=refs[i-1].p.at(-1),path=route(start,end);
+    let start=r.p[0],end=refs[i-1].p.at(-1),path=route(start,end);
+    if(!path&&budget>0){
+      const prev=refs[(index+refs.length-1)%refs.length],next=refs[i%refs.length];
+      const a=extend(prev,true,start),b=extend(next,false,end);
+      if(!a&&!b)return;
+      path=route(a||start,b||end);
+      if(!path)return;
+      if(a)prev.p[prev.p.length-1]=start=cp(a);
+      if(b)next.p[0]=end=cp(b);
+    }
     if(!path)return;
     let a=start;
     for(let j=0;j<path.length;j++){
@@ -81,10 +110,27 @@ function linkedReplacement68(piece,scene,ctx){
       pending.set(o,line.p);used.add(o.id);es.push({o:line,p});a=b;
     }
   }
-  const p=es.flatMap(e=>e.p.slice(0,-1));
+  // A closure saved at extraction has no drawing ID. Recover only those
+  // directed edges present in the saved perimeter, never bridge a new gap.
+  const closed=link.autoClosure11||link.gapsMM;
+  const ring=[];
+  for(let i=0;i<es.length;i++){
+    const e=es[i],a=e.p.at(-1),b=es[(i+1)%es.length].p[0];
+    ring.push(e);
+    if(dist(a,b)<=1e-6)continue;
+    if(!closed||dist(a,b)>1+1e-6)return;
+    if(!link.base.some((v,k)=>dist(a,v)<1e-6&&dist(b,link.base[(k+1)%link.base.length])<1e-6))return;
+    if(!link.refs.some((r,k)=>dist(a,r.p.at(-1))<1e-6&&dist(b,link.refs[(k+1)%link.refs.length].p[0])<1e-6))return;
+    ring.push({bridge70:true,p:cp([a,b])});
+  }
+  const p=ring.flatMap(e=>e.p.slice(0,-1));
   if(!validPoly(p)||Math.sign(sgnArea(p))!==Math.sign(sgnArea(link.base)))return;
-  const next=wrapped?linkedAlign198(link.base,{es,p}):{es,p,link:w41Link(es.map(e=>e.p),es,p)};
+  const next=wrapped&&!closed?linkedAlign198(link.base,{es,p}):{es:ring,p,link:w41Link(es.map(e=>e.p),es,p)};
   if(!next.link)return;
+  if(ring.length!==es.length){
+    if(link.autoClosure11&&!link.gapsMM&&ring.at(-1).bridge70)next.link.autoClosure11=true;
+    else next.link.gapsMM=true;
+  }
   for(const [o,points] of pending)o.p=points;
   ctx.gap68=Math.max(ctx.gap68||0,maxGap);
   return next;
@@ -95,6 +141,7 @@ export function patchLinkedReplacement68(html){
     if(html.split(a).length!==2)throw Error('linked-replacement68: '+a);
     html=html.replace(a,()=>b);
   }
+  replace('let authored=next.es.flatMap(e=>nodeCoords90(e.o)', 'let authored=next.es.filter(e=>!e.bridge70).flatMap(e=>nodeCoords90(e.o)');
   replace('function linkedPick198(o){',linkedReplacement68+'\nfunction linkedPick198(o){');
   replace('let old=link.base,candidates=linkedCandidates198;',`if(linkedBaseline197&&!linkedChoices198.has(o.id)){
     const direct=linkedReplacement68(o,items,linkedBaseline197);

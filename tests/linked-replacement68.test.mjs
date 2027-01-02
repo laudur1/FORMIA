@@ -71,3 +71,37 @@ test('linked line preserves a flare but ordinary cardinal snapping still works',
  env.linkedDraft197=null;
  assert.ok(Math.abs(draw(-6))<1e-6);
 });
+
+function sharedHem70(){
+ const {scene,baseline}=setup(0);
+ const base=[P(.04,0),P(30,0),P(30,-50),P(0,-50),P(0,0)];
+ const refs=base.slice(0,4).map((v,i)=>({id:i+1,p:[v,base[i+1]]}));
+ scene[0].p=structuredClone(refs[0].p);
+ scene[1].p=[P(33,-50),P(-3,-50)];
+ for(const o of scene.slice(0,2))refs[o.id-1].sig=ctx.w41Sig(o);
+ scene[4].p=[P(-2,-50),P(0,0)];
+ scene[5].p=[P(-2,-50),P(-1,-50)];
+ scene[6].p=[P(30,0),P(32,-50)];
+ scene[7].p=[P(31,-50),P(32,-50)];
+ const planLink41={base,refs,autoClosure11:true};
+ return {scene,planLink41,run:()=>ctx.linkedReplacement68({planLink41},scene,baseline)};
+}
+test('shared hem expands only its own interval, retaining the existing waist closure',()=>{
+ const t=sharedHem70(),before=structuredClone(t.scene),next=t.run();
+ assert.deepEqual(Array.from(next.link.refs),[1,9,10,3,8,7]);
+ assert.deepEqual(Array.from(next.es.find(e=>e.o?.id===3).p,q=>q.x),[31,-1]);
+ assert.equal(next.link.autoClosure11,true);
+ assert.deepEqual(t.scene,before);
+ assert.equal(t.planLink41.refs[2].p[0].x,30);
+});
+test('parallel edges cannot replace an absent part of the shared hem',()=>{
+ const t=sharedHem70();
+ t.scene[1].p=t.planLink41.refs[2].p;
+ t.planLink41.refs[2].sig=ctx.w41Sig(t.scene[1]);
+ assert.equal(t.run(),undefined);
+});
+test('a saved closure flag does not authorize a new gap elsewhere',()=>{
+ const t=sharedHem70();
+ t.planLink41.base[0]=P(.4,0);
+ assert.equal(t.run(),undefined);
+});
