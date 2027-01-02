@@ -105,3 +105,28 @@ test('a saved closure flag does not authorize a new gap elsewhere',()=>{
  t.planLink41.base[0]=P(.4,0);
  assert.equal(t.run(),undefined);
 });
+
+test('interior intersections bind to both new sides without moving either full stroke',()=>{
+ const t=setup(0);
+ t.scene[5].p=[P(-7,-50),P(2,-50)];
+ t.scene[7].p=[P(28,-50),P(37,-50)];
+ const before=structuredClone(t.scene),next=t.run();
+ assert.deepEqual(Array.from(next.link.refs),[1,9,10,3,8,7]);
+ assert.deepEqual(Array.from(next.p,q=>q.x),[0,30,36,30,0,-6]);
+ assert.deepEqual(t.scene,before);
+});
+
+test('trim a retained side only at a real crossing near its old endpoint',()=>{
+ const t=setup(0);
+ t.scene[4].p[1]=P(.5,1);
+ const next=t.run();
+ assert.ok(next.p[0].x>0&&next.p[0].x<.5);
+ assert.equal(next.p[0].y,0);
+ assert.deepEqual(t.scene[0].p,[P(0,0),P(30,0)]);
+});
+
+test('a missed intersection does not permit an invented bridge',()=>{
+ const t=setup(0);
+ t.scene[4].p[1]=P(.5,-.3);
+ assert.equal(t.run(),undefined);
+});

@@ -6,7 +6,18 @@ function linkedReplacement68(piece,scene,ctx){
   const sources=new Map(scene.map(o=>[o.id,o])),refs=cp(link.refs);
   const exists=r=>sources.has(r.id);
   if(refs.every(exists)||!refs.some(exists))return;
-  if(refs.some(r=>exists(r)&&w41Sig(sources.get(r.id))!==r.sig))return;
+  // A signature includes styling. Compare the actual saved interval before
+  // rejecting a retained edge, including when the source was reversed.
+  for(const r of refs){
+    const o=sources.get(r.id);
+    if(!o||w41Sig(o)===r.sig)continue;
+    const p=wPaths(o)[r.i]?.p;
+    if(!p||p.length<2)return;
+    const a=w41Param(p,r.p[0]),b=w41Param(p,r.p.at(-1));
+    if(Math.max(a.d,b.d)>1e-6)return;
+    const span=w41Slice(p,a.t,b.t);
+    if(span.some(q=>w41Param(r.p,q).d>1e-6)||r.p.some(q=>w41Param(span,q).d>1e-6))return;
+  }
   const pool=scene.filter(o=>ctx.draftIds.has(o.id)&&!ctx.baseIds.has(o.id)&&!o.source&&o.t==='line'&&o.p.length===2);
   if(!pool.length)return;
   const tol=.1, used=new Set(), pending=new Map(),es=[];
@@ -47,6 +58,75 @@ function linkedReplacement68(piece,scene,ctx){
     if(paths.length!==1||budget<=0)return;
     return paths[0];
   }
+  // A new leg and hem can cross inside either stroke. Walk only the
+  // new strokes between the two saved anchors, in either direction.
+  // Keep the entire strokes for future edits; w41Link stores the intervals.
+  function crossingRoute(start,end){
+    if(dist(start,end)<=2*tol||budget<=0)return;
+    const paths=[],eligible=pool.filter(o=>!used.has(o.id));
+    function walk(a,path){
+      if(path.length>=64||paths.length>1){budget=0;return}
+      for(const o of eligible){
+        if(--budget<=0)return;
+        if(used.has(o.id))continue;
+        const [u,v]=o.p,d=sub(v,u),L=dot(d,d);
+        if(!L)continue;
+        const on=q=>{
+          const t=dot(sub(q,u),d)/L;
+          return t>=-1e-8&&t<=1+1e-8&&dist(q,cadAt(u,v,t))<=1e-6;
+        };
+        if(!on(a))continue;
+        used.add(o.id);
+        if(on(end))paths.push(path.concat({o,p:cp([a,end])}));
+        else{
+          const seen=[];
+          for(const other of eligible){
+            if(--budget<=0)break;
+            if(used.has(other.id))continue;
+            const [x,y]=other.p,e=sub(y,x),den=d.x*e.y-d.y*e.x;
+            if(Math.abs(den)<1e-10)continue;
+            const h=sub(x,u),t=(h.x*e.y-h.y*e.x)/den,k=(h.x*d.y-h.y*d.x)/den;
+            if(t< -1e-8||t>1+1e-8||k< -1e-8||k>1+1e-8)continue;
+            const q=cadAt(u,v,t);
+            if(dist(q,a)<1e-6||seen.some(p=>dist(q,p)<1e-6))continue;
+            seen.push(q);
+            walk(q,path.concat({o,p:cp([a,q])}));
+          }
+        }
+        used.delete(o.id);
+        if(paths.length>1){budget=0;return}
+      }
+    }
+    walk(start,[]);
+    if(paths.length===1&&budget>0)return paths[0];
+  }
+  // A new side may begin just above the knee on the retained curve.
+  // Trim only the recorded neighbour, never a nearby parallel or a gap.
+  function join(ref,last,anchor){
+    const p=ref.p;
+    if(dist(p[last?p.length-1:0],anchor)>1e-6)return;
+    let hit;
+    for(let j=1;j<p.length;j++){
+      const a=p[j-1],d=sub(p[j],a);
+      for(const o of pool){
+        if(--budget<=0)return;
+        if(used.has(o.id))continue;
+        const [x,y]=o.p,e=sub(y,x),den=d.x*e.y-d.y*e.x;
+        if(Math.abs(den)<1e-10)continue;
+        const h=sub(x,a),t=(h.x*e.y-h.y*e.x)/den,k=(h.x*d.y-h.y*d.x)/den;
+        if(t<0||t>1||k<0||k>1)continue;
+        const q=cadAt(a,p[j],t),delta=dist(q,anchor);
+        if(delta>1||delta<1e-6)continue;
+        if(hit&&dist(q,hit.q)>1e-6)return;
+        const kept=last?p.slice(0,j):p.slice(j);
+        const end=last?kept.length-1:0;
+        if(dist(kept[end],q)<1e-6)kept[end]=q;
+        else if(last)kept.push(q);else kept.unshift(q);
+        if(kept.length>=2)hit={q,kept};
+      }
+    }
+    return hit;
+  }
   // At a shared hem a family can end partway along a longer source line.
   // Extend just its interval to the nearest new endpoint on the same rail.
   // A parallel from another family is never a candidate for this operation.
@@ -74,9 +154,25 @@ function linkedReplacement68(piece,scene,ctx){
     while(i<refs.length&&!exists(refs[i]))i++;
     let start=r.p[0],end=refs[i-1].p.at(-1),path=route(start,end);
     if(!path&&budget>0){
+      const crossed=crossingRoute(start,end);
+      if(crossed){
+        for(const e of crossed){used.add(e.o.id);es.push(e)}
+        continue;
+      }
+    }
+    if(!path&&budget>0){
       const prev=refs[(index+refs.length-1)%refs.length],next=refs[i%refs.length];
       const a=extend(prev,true,start),b=extend(next,false,end);
-      if(!a&&!b)return;
+      if(!a&&!b){
+        const left=join(prev,true,start),right=join(next,false,end);
+        if((!left&&!right)||prev===next)return;
+        const crossed=crossingRoute(left?.q||start,right?.q||end);
+        if(!crossed)return;
+        if(left)prev.p.splice(0,prev.p.length,...left.kept);
+        if(right)next.p.splice(0,next.p.length,...right.kept);
+        for(const e of crossed){used.add(e.o.id);es.push(e)}
+        continue;
+      }
       path=route(a||start,b||end);
       if(!path)return;
       if(a)prev.p[prev.p.length-1]=start=cp(a);
@@ -142,6 +238,7 @@ export function patchLinkedReplacement68(html){
     html=html.replace(a,()=>b);
   }
   replace('let authored=next.es.flatMap(e=>nodeCoords90(e.o)', 'let authored=next.es.filter(e=>!e.bridge70).flatMap(e=>nodeCoords90(e.o)');
+  replace("d.id='linkedCompare197';","d.id='linkedCompare197';el('small',d,'V71');");
   replace('function linkedPick198(o){',linkedReplacement68+'\nfunction linkedPick198(o){');
   replace('let old=link.base,candidates=linkedCandidates198;',`if(linkedBaseline197&&!linkedChoices198.has(o.id)){
     const direct=linkedReplacement68(o,items,linkedBaseline197);
